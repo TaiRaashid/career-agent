@@ -1,4 +1,4 @@
-"""Edit this allowlist to change the public boards queried in live mode."""
+"""Bootstrap once. SQLite owns subsequent changes."""
 
 from typing import Literal
 
@@ -6,14 +6,27 @@ from pydantic import BaseModel, Field
 
 from .models import Text
 
+Provider = Literal["greenhouse", "lever", "ashby"]
+
 
 class Board(BaseModel, frozen=True):
     company: Text
-    provider: Literal["greenhouse", "lever"]
-    board: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
+    provider: Provider
+    board: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")
+
+    @property
+    def key(self):
+        return f"{self.provider}:{self.board}"
 
 
-BOARDS = (
-    Board(company="GitLab", provider="greenhouse", board="gitlab"),
-    Board(company="Zoox", provider="lever", board="zoox"),
-)
+SEEDS = {
+    "greenhouse": {"gitlab": "GitLab", "stripe": "Stripe", "grafanalabs": "Grafana Labs"},
+    "lever": {"zoox": "Zoox", "meesho": "Meesho", "palantir": "Palantir"},
+    "ashby": {
+        "linear": "Linear",
+        "notion": "Notion",
+        "supabase": "Supabase",
+        "posthog": "PostHog",
+    },
+}
+FEEDS = ("himalayas", "remotive", "jooble", "adzuna")

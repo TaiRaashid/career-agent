@@ -10,11 +10,11 @@ Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 JobId = Annotated[
     str,
     StringConstraints(
-        pattern=r"^(job-[0-9]{3}|(greenhouse|lever):[A-Za-z0-9_-]+:[A-Za-z0-9_-]+)$"
+        pattern=r"^(job-[0-9]{3}|(greenhouse|lever|ashby|remotive|himalayas|jooble|adzuna|career):[A-Za-z0-9_-]+:[A-Za-z0-9_-]+)$"
     ),
 ]
 Skills = Annotated[tuple[Text, ...], Field(min_length=1)]
-Mode = Literal["sample", "live"]
+Mode = Literal["sample", "live", "indexed"]
 
 
 class JobSummary(BaseModel, frozen=True):
@@ -23,12 +23,24 @@ class JobSummary(BaseModel, frozen=True):
     company: Text
     location: Label | None = None
     skills: Skills | None = None
-    source: Literal["sample", "lever", "greenhouse"] = "sample"
+    source: Literal[
+        "sample",
+        "lever",
+        "greenhouse",
+        "ashby",
+        "remotive",
+        "himalayas",
+        "jooble",
+        "adzuna",
+        "career",
+    ] = "sample"
     external_id: Label | None = None
     application_url: HttpUrl | None = None
     source_url: HttpUrl | None = None
     retrieved_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
-    posted_at: AwareDatetime | None = None
+    attribution: str | None = None
+    expires_at: AwareDatetime | None = None
+    posted_at: datetime | None = None
 
 
 class Job(JobSummary):
@@ -37,6 +49,7 @@ class Job(JobSummary):
 
 class SearchResults(BaseModel):
     jobs: list[JobSummary]
+    next_offset: int | None = None
     errors: list[str] = Field(default_factory=list)
 
 

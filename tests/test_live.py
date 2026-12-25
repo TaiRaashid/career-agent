@@ -43,12 +43,17 @@ def lever():
 def mock_boards(monkeypatch):
     monkeypatch.setattr(
         discovery,
-        "BOARDS",
-        (
+        "registered_boards",
+        lambda: (
             Board(company="Acorn", provider="greenhouse", board="acorn"),
             Board(company="Finch", provider="lever", board="finch"),
         ),
     )
+
+    async def no_delay(request):
+        pass
+
+    monkeypatch.setattr(discovery, "pace", no_delay)
 
     def install(handler):
         monkeypatch.setattr(
@@ -203,8 +208,10 @@ def test_concurrent_board_limit(mock_boards, monkeypatch):
 
     monkeypatch.setattr(
         discovery,
-        "BOARDS",
-        tuple(Board(company="Test", provider="lever", board=f"board{i}") for i in range(6)),
+        "registered_boards",
+        lambda: tuple(
+            Board(company="Test", provider="lever", board=f"board{i}") for i in range(6)
+        ),
     )
     mock_boards(handler)
     assert not call().errors

@@ -1,0 +1,165 @@
+"""SQLite snapshots. One row per provider posting, one visible result per identity."""
+
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import UTC, datetime
+
+from .models import Job, SearchResults
+from .registry import FEEDS, SEEDS, Board
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sources(
+ key TEXT PRIMARY KEY, provider TEXT, board TEXT, company TEXT, enabled INTEGER DEFAULT 1,
+ checked TEXT, success TEXT, error TEXT, count INTEGER, next_request REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS runs(
+ id INTEGER PRIMARY KEY, started TEXT, finished TEXT, seconds REAL, fetched INTEGER,
+ duplicates INTEGER, indexed INTEGER);
+CREATE TABLE IF NOT EXISTS errors(run INTEGER,source TEXT, message TEXT, at TEXT);
+CREATE INDEX IF NOT EXISTS by_run ON errors(run,source);
+CREATE TABLE IF NOT EXISTS jobs(
+ id TEXT PRIMARY KEY, source TEXT, identity TEXT, data TEXT, seen TEXT, expires REAL);
+CREATE INDEX IF NOT EXISTS by_source ON jobs(source);
+CREATE INDEX IF NOT EXISTS by_identity ON jobs(identity);
+CREATE INDEX IF NOT EXISTS by_freshness ON jobs(seen DESC,id);
+CREATE INDEX IF NOT EXISTS by_expiry ON jobs(expires);
+CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(title,company,location,description);
+CREATE TRIGGER IF NOT EXISTS clean AFTER DELETE ON jobs BEGIN
+ DELETE FROM terms WHERE rowid=old.rowid; END;
+CREATE VIEW IF NOT EXISTS active AS SELECT j.rowid AS rid,j.* FROM jobs j
+ JOIN sources s ON s.key=j.source WHERE s.enabled=1
+ AND (j.expires IS NULL OR j.expires>unixepoch());
+DROP VIEW IF EXISTS visible;
+CREATE VIEW visible AS SELECT * FROM active a WHERE NOT EXISTS
+ (SELECT 1 FROM active b WHERE b.identity=a.identity AND b.id<a.id);
+"""
+
+
+def now():
+    return datetime.now(UTC).isoformat()
+
+
+@contextmanager
+def connect():
+    db = sqlite3.connect(os.getenv("CAREER_DB", "career.sqlite3"), timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+            db.executescript(SCHEMA)
+            for provider, boards in SEEDS.items():
+                for slug, name in boards.items():
+                    db.execute(
+                        "INSERT OR IGNORE INTO sources(key,provider,board,company) "
+                        "VALUES(?,?,?,?)",
+                        (f"{provider}:{slug}", provider, slug, name),
+                    )
+            for feed in FEEDS:
+                db.execute(
+                    "INSERT OR IGNORE INTO sources(key,provider) VALUES(?,?)", (feed, feed)
+                )
+            db.execute("PRAGMA user_version=2")
+            db.commit()
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def boards():
+    with connect() as db:
+        return [
+            Board.model_validate(dict(row))
+            for row in db.execute(
+                "SELECT company,provider,board FROM sources WHERE enabled AND board IS NOT NULL"
+            )
+        ]
+
+
+def register(db, board: Board, enable=False):
+    db.execute(
+        """INSERT INTO sources(key,provider,board,company) VALUES(?,?,?,?)
+    ON CONFLICT(key) DO UPDATE SET company=excluded.company,
+    enabled=CASE WHEN ? THEN 1 ELSE enabled END""",
+        (board.key, board.provider, board.board, board.company, enable),
+    )
+
+
+def identity(job):
+    # Never merge on title/location alone. Preserve path case and query parameters.
+    url = job.application_url or job.source_url
+    return str(url) if url and url.path not in (None, "/") else job.job_id
+
+
+def save(db, key, batch, run):
+    stamp = now()
+    errors = batch.errors
+
+    for job in batch.jobs:
+        data = job.model_dump_json()
+        expires = job.expires_at.timestamp() if job.expires_at else None
+        if expires is not None and expires <= time.time():
+            continue
+        cursor = db.execute(
+            """INSERT INTO jobs(id,source,identity,data,seen,expires)
+        VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,
+        seen=excluded.seen, expires=excluded.expires, identity=excluded.identity
+        RETURNING rowid""",
+            (job.job_id, key, identity(job), data, stamp, expires),
+        )
+        rid = cursor.fetchone()[0]
+        db.execute(
+            "INSERT OR REPLACE INTO terms(rowid,title,company,location,description) "
+            "VALUES(?,?,?,?,?)",
+            (rid, job.title, job.company, job.location, job.description),
+        )
+    if not errors:
+        db.execute("DELETE FROM jobs WHERE source=? AND seen<>?", (key, stamp))
+    db.execute("DELETE FROM jobs WHERE expires<=unixepoch()")
+    db.executemany(
+        "INSERT INTO errors VALUES(?,?,?,?)", [(run, key, msg, stamp) for msg in errors]
+    )
+    db.execute(
+        """UPDATE sources SET checked=?,success=coalesce(?,success),
+        error=?,count=(SELECT count(*) FROM jobs WHERE source=?) WHERE key=?""",
+        (stamp, None if errors else stamp, "; ".join(errors) or None, key, key),
+    )
+
+
+def totals(db):
+    n, unique = db.execute("SELECT count(*),count(distinct identity) FROM active").fetchone()
+    return {"indexed": unique, "duplicates": n - unique, "records": n}
+
+
+def detail(job_id):
+    with connect() as db:
+        row = db.execute("SELECT data FROM active WHERE id=?", (job_id,)).fetchone()
+        return Job.model_validate_json(row[0]) if row else None
+
+
+def search(
+    query=None, location=None, title=None, keywords=None, company=None, limit=25, offset=0
+):
+    clauses = []
+    args = []
+    words = [*(query.split() if query else []), *(keywords or [])]
+    if words:
+        clauses.append("rid IN (SELECT rowid FROM terms WHERE terms MATCH ?)")
+        args.append(" AND ".join('"' + word.replace('"', '""') + '"' for word in words))
+    for field, value in (("company", company), ("title", title), ("location", location)):
+        if value:
+            clauses.append(f"instr(fold(json_extract(data,'$.{field}')),?)>0")
+            args.append(value.casefold())
+    sql = "SELECT data FROM visible"
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    with connect() as db:
+        db.create_function("fold", 1, lambda value: (value or "").casefold())
+        rows = db.execute(
+            sql + " ORDER BY seen DESC,id LIMIT ? OFFSET ?", [*args, limit + 1, offset]
+        ).fetchall()
+        return SearchResults(
+            jobs=[Job.model_validate_json(r[0]) for r in rows[:limit]],
+            next_offset=offset + limit if len(rows) > limit else None,
+        )

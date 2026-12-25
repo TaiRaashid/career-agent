@@ -1,4 +1,4 @@
-"""Async adapters for sample data and two public, read-only job board APIs."""
+"""Async adapters for sample data and public, read-only job board APIs."""
 
 import asyncio
 from dataclasses import dataclass
@@ -57,20 +57,34 @@ def plain(value: str | None, *, escaped=False) -> str | None:
     return " ".join(parser.parts) or None
 
 
-async def request(client: httpx.AsyncClient, url: str):
-    for attempt in range(2):
+_slots = {}
+
+
+async def throttle(host, interval=1.0):
+    loop = asyncio.get_running_loop()
+    slot = max(loop.time(), _slots.get(host, 0))
+    _slots[host] = slot + interval
+    await asyncio.sleep(max(0, slot - loop.time()))
+
+
+async def pace(req):
+    await throttle(req.url.host)
+
+
+async def request(client: httpx.AsyncClient, url: str, *, method="GET", retries=1, **kwargs):
+    for attempt in range(retries + 1):
         try:
-            response = await client.get(url)
-            if response.status_code not in {408, 429, 500, 502, 503, 504} or attempt:
+            response = await client.request(method, url, **kwargs)
+            if response.status_code not in {408, 429, 500, 502, 503, 504} or attempt == retries:
                 response.raise_for_status()
                 return response.json()
             if "retry-after" in response.headers:
                 # Avoid retrying earlier than the board allows.
                 response.raise_for_status()
         except httpx.TransportError:
-            if attempt:
+            if attempt == retries:
                 raise
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.3 * 2**attempt)
 
 
 @dataclass
@@ -104,22 +118,41 @@ class PublicBoard:
         except ValueError:
             return Batch([], [f"{name}: invalid JSON"])
 
-        if external_id:
+        if external_id and self.config.provider != "ashby":
             rows = [data]
-        elif self.config.provider == "greenhouse":
+        elif self.config.provider in ("greenhouse", "ashby"):
             rows = data.get("jobs") if isinstance(data, dict) else None
         else:
             rows = data
         if not isinstance(rows, list):
             return Batch([], [f"{name}: invalid response shape"])
 
+        if self.config.provider == "ashby":
+            rows = [
+                row
+                for row in rows
+                if not isinstance(row, dict) or row.get("isListed") is not False
+            ]
+            if external_id:
+                rows = [
+                    row
+                    for row in rows
+                    if isinstance(row, dict) and row.get("id") == external_id
+                ]
         jobs = []
         for row in rows:
             try:
                 job = self.normalize(row)
                 if external_id is None or job.external_id == external_id:
                     jobs.append(job)
-            except (KeyError, TypeError, ValueError, AttributeError):
+            except (
+                KeyError,
+                TypeError,
+                ValueError,
+                AttributeError,
+                AssertionError,
+                OverflowError,
+            ):
                 continue
         skipped = len(rows) - len(jobs)
         errors = [f"{name}: skipped {skipped} invalid postings"] if skipped else []
@@ -163,3 +196,24 @@ class Lever(PublicBoard):
             source_url=row.get("hostedUrl"),
             application_url=row.get("applyUrl"),
         )
+
+
+class Ashby(PublicBoard):
+    def url(self, external_id):
+        return f"https://api.ashbyhq.com/posting-api/job-board/{self.config.board}"
+
+    def normalize(self, row):
+        if row["isListed"] is not True:
+            raise ValueError("Not a listed job")
+        return self.job(
+            row["id"],
+            title=row["title"],
+            location=row.get("location") or None,
+            description=row.get("descriptionPlain") or plain(row.get("descriptionHtml")),
+            source_url=row.get("jobUrl"),
+            application_url=row.get("applyUrl"),
+            posted_at=row.get("publishedAt"),
+        )
+
+
+ADAPTERS = {"greenhouse": Greenhouse, "lever": Lever, "ashby": Ashby}

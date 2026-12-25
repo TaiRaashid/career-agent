@@ -1,0 +1,96 @@
+# Discovery and indexing
+
+## Data flow
+
+```text
+discover_job_sources -> catalog.py -> verified boards -> SQLite sources
+                              |----> Brave URL suggestions (no automatic fetch)
+                              |----> pages.py -> authorized JSON-LD snapshots
+refresh_job_index -> ingestion.py -> sources.py (company boards)
+                                  -> feeds.py   (query feeds)
+                                  -> normalized Job -> storage.py -> SQLite + FTS5
+search_jobs / get_job_details -> sample, indexed read or direct board read
+get_source_status -> SQLite sources, runs, errors, active counts
+```
+
+The candidate profile is isolated from the provider interfaces. A future resume
+matcher can search locally with private skills and share only approved public role
+categories with network providers. Current matching is lexical.
+
+## Contracts and lifecycle
+
+- The async JobSource protocol supports sample and employer board fetches. A Board
+  consists of a provider, validated slug and display name. Seeds in registry.py
+  bootstrap the database. Runtime changes happen through catalog operations.
+  QuerySource accepts a curated role and region. WebSearch returns suggestions.
+- Jobs have stable IDs derived from provider, board and external ID. Feed IDs use
+  a digest of the provider identifier. Career metadata uses the page and posting
+  identifier or URL. Preserve raw external IDs where present. Never fill missing
+  skills, dates or locations from guesses. Keep source and application links distinct.
+- SQLite uses WAL, a schema version, transactions per source, freshness and identity
+  indexes and FTS5. Each complete snapshot removes missing rows for that source.
+  Partial batches update valid rows and retain unmatched older data. Failures never
+  erase a healthy snapshot. Check success timestamps, especially after outages.
+  A feed stores its most recent query window. Changing the role replaces that window.
+- The active view excludes disabled and expired rows. Ingestion removes expired
+  rows physically. The visible view selects one stable ID per exact normalized
+  non-root application URL, falling back to source URL or job ID. Query strings
+  remain significant. This intentionally misses some syndicated duplicates.
+  Individual provider records remain available by ID. Aggregate duplicate counts
+  are active records minus distinct identities, not a count of repeat refreshes.
+- Indexed search uses quoted FTS5 terms and bound parameters. Order is newest
+  retrieval first with job ID as a tie breaker. Refreshes can move page boundaries.
+  One local process is the intended deployment. Network work is asynchronous,
+  SQLite writes and HTML parsing are synchronous and bounded by source batches.
+  There is no automatic scheduler. A null finish time indicates an interrupted
+  or ongoing run.
+
+## Public interfaces and usage
+
+| Source | API and behavior |
+| --- | --- |
+| [Greenhouse](https://developers.greenhouse.io/job-board.html) | Public job list with content and single-posting GET. Decode HTML. Preserve first_published and absolute_url. |
+| [Lever](https://github.com/lever/postings-api) | Global public postings in JSON and individual GET. Preserve hostedUrl and applyUrl. Creation time is not a publication date. |
+| [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Public board GET. Only isListed=true appears. Use publishedAt. Details filter the board. |
+| [Himalayas](https://himalayas.app/api) | First role search page. Preserve applicationLink and show the Himalayas attribution link. Use guid and expiryDate. pubDate is the update date. Follow [API terms, clause 113](https://himalayas.app/terms). |
+| [Remotive](https://github.com/remotive-com/remote-jobs-api) | Software-development category, up to 100 results. Public postings are delayed. Show Remotive by name and link to the supplied job URL. No signup gate or downstream job board redistribution. |
+| [Jooble](https://help.jooble.org/en/support/solutions/articles/60001448238) | Optional authorized search POST with keywords and location, first page. Use the country permitted by the API key. |
+| [Adzuna](https://developer.adzuna.com/docs/search) | Optional first 20 results with keyword and country. Keep the redirect link. Personal use only here. Review [plan and attribution rules](https://developer.adzuna.com/docs/terms_of_service) before any other use. |
+| [Brave](https://api-dashboard.search.brave.com/documentation/services/web-search) | Optional subscription-token search. Ten candidate URLs. Do not persist raw search results or grant crawl permission from search results. |
+
+Never forward feed data to external job boards, aggregators, training services or
+other publishing channels. Display source attribution and links whenever showing
+listings. The server never follows apply links. Check provider licenses before
+changing distribution. Only supply credentials in the local process environment.
+
+## Resource limits
+
+Default concurrency is three per refresh, capped at six. Board and feed HTTPX calls
+have 20-second operation timeouts and per-host request starts spaced one second
+apart in this process. Refresh budgets 90 seconds per source. Transient transport
+errors and HTTP 408, 429, 500, 502, 503 and 504 receive one retry after backoff.
+A Retry-After response stops immediate retry. Remotive and credentialed calls do
+not retry. Persisted minimum refresh intervals are 30 seconds for boards, an hour
+for Himalayas, six hours for Remotive and 15 minutes for Jooble and Adzuna.
+Use one database per deployment to preserve cooldowns. A direct live board read
+or explicit board verification uses host pacing but bypasses the refresh interval.
+
+## Career-page policy
+
+Pages are off by default. The operator must check terms and authorize each exact
+HTTPS URL in CAREER_ALLOWED_URLS. Prefer the board API when its identifier is known.
+No login, userinfo, nonstandard ports, IP literals, query strings, redirects,
+cookies, proxies or browser rendering. DNS is checked inside the aiohttp connector.
+Reject a mixed DNS result if any destination is non-public. TLS verification stays on.
+A redirect is denied without requesting its target. Treat suggested links as untrusted.
+
+Fetch robots.txt before page content. A 404 permits checking the approved page.
+Other failures, disallowed paths, excessive delays and access challenges stop the
+crawl. Honor robots spacing with a minimum two-second interval. Only approved
+same-host links can be visited. Each page defaults to 750,000 bytes and 10 seconds
+(hard caps 2 MB and 20 seconds). Default depth zero, maximum two. Defaults allow
+two pages and three newly detected boards per call, capped at five and ten.
+Static anchors and JobPosting JSON-LD are supported. ATS links use a validated
+slug with a fixed provider API origin. Automatically discovered boards use their
+slug as the registry label until the operator supplies a display name via upsert.
+The endpoint must return valid public listings before a new board is saved.

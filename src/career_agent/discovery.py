@@ -5,11 +5,10 @@ import asyncio
 from httpx import AsyncClient
 
 from .models import Job, Mode
-from .registry import BOARDS
-from .sources import Batch, Greenhouse, JobSource, Lever, SampleSource
+from .sources import ADAPTERS, Batch, JobSource, SampleSource, pace
+from .storage import boards as registered_boards
 
 CONCURRENCY = 3
-ADAPTERS = {"greenhouse": Greenhouse, "lever": Lever}
 
 
 async def discover(mode: Mode, job_id: str | None = None, company: str | None = None) -> Batch:
@@ -19,7 +18,7 @@ async def discover(mode: Mode, job_id: str | None = None, company: str | None = 
     prefix, _, external_id = (job_id or "").rpartition(":")
     boards = [
         board
-        for board in BOARDS
+        for board in registered_boards()
         if (not job_id or prefix == f"{board.provider}:{board.board}")
         and (not company or company.casefold() in board.company.casefold())
     ]
@@ -32,7 +31,7 @@ async def discover(mode: Mode, job_id: str | None = None, company: str | None = 
         async with limit:
             return await source.fetch(external_id or None)
 
-    async with AsyncClient(timeout=20.0) as client:
+    async with AsyncClient(timeout=20.0, event_hooks={"request": [pace]}) as client:
         batches = await asyncio.gather(
             *(fetch(ADAPTERS[board.provider](board, client)) for board in boards)
         )

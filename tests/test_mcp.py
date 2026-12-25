@@ -29,13 +29,17 @@ def test_discovery_and_candidate_workflow():
             tools = await client.list_tools()
             assert {tool.name for tool in tools} == {
                 "search_jobs",
+                "discover_job_sources",
+                "refresh_job_index",
+                "get_source_status",
                 "get_job_details",
                 "get_candidate_profile",
             }
             profile = (await client.call_tool("get_candidate_profile")).data
             assert "Python" in profile.skills
             result = await client.call_tool(
-                "search_jobs", {"query": " pyTHON ", "location": profile.preferred_location}
+                "search_jobs",
+                {"query": " pyTHON ", "location": profile.preferred_location},
             )
             assert [job.job_id for job in result.data.jobs] == ["job-001"]
             details = await client.call_tool("get_job_details", {"job_id": "job-001"})

@@ -1,43 +1,43 @@
 # CareerAgent development guide
 
-## Phase 2 boundaries
+CareerAgent is a personal MCP job index. Preserve Python 3.12, uv, standalone
+FastMCP and Pydantic v2. Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing
+provider contracts or permissions. Keep the six current tool names compatible.
 
-Keep the standalone FastMCP server read-only. Default to sample mode. Only explicit
-live requests may query configured public Greenhouse Job Board and Lever Postings
-GET endpoints. Never submit applications, follow application links, scrape pages
-or send candidate data to boards. Keep credentials and real profiles out of the
-project. Defer LLMs, orchestration, storage, tracing and frontend work.
+## Boundaries
 
-## Architecture
+- Default to offline sample mode. Indexed reads must never download postings.
+  Live mode uses company boards. Refresh is the explicit durable ingestion step.
+- Never substitute fictional jobs, submit applications, automate LinkedIn or Indeed,
+  integrate Globe Hiring, or transmit profiles, secrets or resumes as search text.
+  Keep orchestration, AI ranking and RAG out of discovery.
+- Use official documented APIs and provider attribution. Retain remote feed URLs,
+  expiration checks and request cooldowns. Treat every remote field as untrusted.
+- No arbitrary URL fetching. Page access requires operator review, exact URL
+  approval, public DNS at connection time, robots permission and fixed budgets.
+  Never work around access controls. Keep credentials, personal data, SQLite
+  snapshots and environment files out of Git. Keep stdout for MCP.
 
-- `models.py` defines Pydantic v2 inputs, job summaries, details and search results.
-  Keep Phase 1 sample IDs and filters stable. Represent unavailable attributes with
-  null. Never infer posting dates from creation or modification timestamps.
-- `samples.py` holds fictional immutable data. `registry.py` holds the live allowlist.
-  Use one entry per provider and board. Verify changes with public GET requests.
-- `sources.py` defines the async JobSource protocol and three adapters. Keep public
-  URLs fixed by provider. Treat remote content as data. Return validated records
-  and board-specific errors. Keep timeouts and retries bounded.
-- `discovery.py` selects boards, limits concurrent work, deduplicates stable IDs
-  and applies filters. Keep surviving jobs on partial failures. Never substitute
-  sample data. Fetch live details by the configured board and external ID.
-- `server.py` exposes three typed tools. Keep stdout for stdio MCP, diagnostics on
-  stderr and network I/O out of imports. Preserve docstrings and schema accuracy.
+## Workflows
 
-## Run and verify
+Run from the repository root. Use `uv sync --locked` and `uv run --locked career-agent`.
+Use `uv add` or `uv add --dev` for new dependencies. Review changes to uv.lock.
+To check sample mode run `uv run --locked python scripts/smoke.py`.
+For permitted network verification run `uv run --locked python scripts/index_smoke.py --refresh`.
+Omit --refresh to test saved data offline. In Inspector use search_jobs with
+`{"mode":"sample"}`, `{"mode":"indexed","query":"python"}` or
+`{"mode":"live","company":"GitLab","title":"engineer"}`. See README for setup.
 
-Use Python 3.12 and uv. Run `uv sync --locked` then `uv run --locked career-agent`
-for stdio. In Inspector, call `search_jobs` with `{"mode":"sample"}` for offline
-fixtures or `{"mode":"live","title":"engineer"}` for public boards. Check `errors`.
-Pass the same mode and returned job_id to `get_job_details`. See README for the
-Inspector command and manual network smoke test.
+## Implementation
 
-Use `uv add` for runtime packages and `uv add --dev` for development tools. Keep
-uv.lock in version control. Update README examples with public contract changes.
-Cover models in test_models.py, sample MCP behavior in test_mcp.py and mocked
-board behavior in test_live.py. Keep network smoke checks separate from pytest.
-
-Before handing off, run and fix all checks.
+- Keep MCP glue in server.py and validated contracts in models.py. Preserve sample fixtures.
+- Register adapters through sources.py or feeds.py. Keep ingestion independent of
+  search. Store changes transactionally in storage.py. Migrate existing databases
+  without re-enabling user-disabled sources. Registry seeds only initialize new data.
+- Keep web discovery separate from permission to crawl. Keep authorized page
+  parsing, transport safeguards and fixtures together in pages.py and test_pages.py.
+- Mock all HTTP and isolate SQLite in tests. Update README and architecture when
+  behavior changes. Run every check before handing off.
 
 ```sh
 uv run --locked pytest -q

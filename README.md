@@ -1,105 +1,129 @@
-# CareerAgent | Phase 2
+# CareerAgent | Phase 3
 
-CareerAgent exposes three read-only MCP tools. Search fictional jobs offline or query
-the configured public job boards. No API keys, LLM, database or application submission.
+A personal, local MCP server for finding and indexing public job postings. Use the
+index for repeated searches. Applicant data stays out of discovery requests.
+There is no resume parser, AI ranking, browser automation or submission capability.
 
-## Install and verify
+## Start here
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run from
-the repository root. The project pins Python 3.12.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these
+commands from the repository root. The project pins Python 3.12.
 
-```sh
+```powershell
 uv sync --locked
 uv run --locked python scripts/smoke.py
-uv run --locked python scripts/smoke.py --live
+uv run --locked python scripts/index_smoke.py --refresh
+uv run --locked python scripts/index_smoke.py
 ```
 
-Each smoke check starts the installed server over stdio, searches for titles containing
-"engineer" and retrieves one detail record per matching company. The first uses only
-sample data. The second contacts public boards. The script exits nonzero on reported
-errors or no matches. Live counts vary.
+1. The sample check uses fictional jobs offline.
+2. The refresh starts the installed server over stdio, contacts enabled providers,
+   writes SQLite, prints errors and counts, then looks up Python jobs locally.
+3. The last command opens the saved index in another process without network discovery.
+   An empty database needs its first refresh. Provider availability and counts vary.
 
-To start the standalone server directly, run `uv run --locked career-agent`. It waits
-for MCP messages on standard input and output. Stop it with Ctrl+C before trying
-Inspector, which starts its own server.
+Start the server directly with `uv run --locked career-agent`. It waits for MCP
+messages on stdio. Use Ctrl+C to stop it. No API keys are required for public
+boards, Himalayas or Remotive.
 
-## Try MCP Inspector
+## Inspector
 
-Use a supported Node.js version such as 24.22.1 or newer in the 24.x series. See the
-[Inspector quickstart](https://modelcontextprotocol.io/docs/tools/inspector).
-Use npx.cmd on Windows if PowerShell blocks npx.ps1.
+With [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) and a
+supported Node.js version, e.g. 24.22.1 or later in the 24.x line, run
 
-```sh
-npx -y @modelcontextprotocol/inspector@latest uv run --locked career-agent
+```powershell
+npx.cmd -y @modelcontextprotocol/inspector@latest uv run --locked career-agent
 ```
 
-Open the private local URL from Inspector. For manual setup choose STDIO, command
-`uv`, arguments `run --locked career-agent`. Open Tools and try these inputs.
-Leave unused optional fields unset.
+On other platforms use npx. Keep the printed local URL private. Inspector starts
+its own server. For manual configuration choose STDIO, command `uv`, arguments
+`run --locked career-agent`. Increase the client timeout for large refreshes.
+Open Tools and use these inputs, leaving omitted optional fields unset.
 
-| Tool | Arguments | Expected behavior |
+| Tool | Example arguments | What to check |
 | --- | --- | --- |
-| `get_candidate_profile` | `{}` | Fictional Demo Candidate |
-| `search_jobs` | `{}` | Three sample summaries |
-| `search_jobs` | `{"mode":"sample","query":"Python","location":"Remote"}` | Sample job-001 |
-| `get_job_details` | `{"job_id":"job-001"}` | Full sample description |
-| `search_jobs` | `{"mode":"live","title":"engineer"}` | Matching jobs from all configured boards |
-| `search_jobs` | `{"mode":"live","company":"GitLab","keywords":["Python"],"location":"Remote"}` | Matching GitLab jobs, possibly none |
-| `get_job_details` | `{"mode":"live","job_id":"<paste a live job_id>"}` | Fresh details from that board |
+| get_candidate_profile | `{}` | Fictional student |
+| search_jobs | `{"query":"Python","location":"Remote"}` | Sample job-001 |
+| get_job_details | `{"job_id":"job-001"}` | Full sample description |
+| get_source_status | `{}` | Configuration, enabled sources, recent runs, counts and errors |
+| refresh_job_index | `{}` | Populate the local index from enabled sources |
+| refresh_job_index | `{"keys":["lever:meesho","ashby:linear"]}` | Refresh selected sources |
+| search_jobs | `{"mode":"indexed","query":"python","limit":5}` | Local FTS page and next_offset |
+| search_jobs | `{"mode":"indexed","location":"India","title":"engineer"}` | Filter the saved catalog |
+| get_job_details | `{"mode":"indexed","job_id":"<paste a returned ID>"}` | Stored description and links |
+| search_jobs | `{"mode":"live","company":"GitLab","title":"engineer"}` | Direct employer board fetch |
 
-For terminal-only tool discovery, run
+### Search behavior
 
-```sh
-npx -y @modelcontextprotocol/inspector@latest --cli uv run --locked career-agent --method tools/list
+- `sample` remains the default. `indexed` reads SQLite only, even after an outage.
+  `live` fetches matching enabled company boards on every call and does not update
+  the index. Use `refresh_job_index` for durable updates and aggregator results.
+  Live details use the individual GET for Lever and Greenhouse and a board fetch
+  for Ashby. Use indexed details for feeds and career pages.
+- Pass the same mode and job_id to details. All searches return summaries,
+  `errors` and `next_offset`. Set `offset` to that value until null. Page size
+  `limit` defaults to 25 and accepts 1-100. Maximum offset is 1,000,000.
+  Prefer indexed pagination since live pages re-fetch. Results can shift after a refresh.
+- Filters combine with AND. Indexed `query` matches all FTS5 tokens in title,
+  company, location or description. Each `keywords` item is a literal FTS phrase.
+  Example: `{"mode":"indexed","keywords":["machine learning","python"]}`.
+  Punctuation follows SQLite tokenization. Sample and live use substring matching
+  for query (title, company, skills) and keywords (title, skills, description).
+  Company and title use case-insensitive substrings. Location uses a substring
+  except in sample mode where it is exact. A location match cannot prove eligibility.
+- Missing attributes are null. Dates preserve source precision where possible.
+  The new attribution and expires_at fields accompany the original normalized
+  record. Keep attribution and links visible. Consult status for snapshot age
+  and unresolved failures. Failed live requests never return sample jobs.
+
+## Manage sources without editing Python
+
+Use `discover_job_sources` with one of these argument objects. Registry changes
+persist in the selected database. Upsert verifies a nonempty board and indexes
+its public listings. Reuse the same provider and slug to change its display name.
+
+```json
+{"action":"upsert","board":{"provider":"ashby","board":"linear","company":"Linear"}}
+{"action":"verify","key":"ashby:linear"}
+{"action":"disable","key":"ashby:linear"}
+{"action":"enable","key":"ashby:linear"}
+{"action":"web","role":"software engineer"}
+{"action":"page","url":"https://example.org/careers"}
 ```
 
-## Search contract and Phase 1 compatibility
+Verification may contact a provider. Disabled sources disappear from retrieval.
+Enable before reverifying. Web discovery needs a Brave key and returns candidate
+links only. The page example is illustrative and blocked by default. Approve
+only exact public URLs whose terms and permissions allow this use. Page discovery
+checks robots, extracts JSON-LD and links, and verifies newly detected boards
+before registering them. Revisit via the page action to refresh page data.
+See [architecture and safety](ARCHITECTURE.md) for limits and source policies.
 
-- Both job tools default to `sample`. Only explicit `live` requests access providers.
-  Pass the same mode to details. Sample IDs retain the form `job-001`.
-  Live IDs use `provider:board:external_id`. IDs work across server restarts.
-- All filters combine with AND, ignore case and trim spaces. Each input string is
-  1-200 characters. The original `query` searches title, company or skills.
-  New `title` and `company` filters match substrings. Each item in `keywords`
-  must occur in the title, skills or description. Location is exact for sample jobs
-  and a substring for live jobs, so "Remote" matches "Remote, United Kingdom".
-- Search still returns `jobs` summaries. Always inspect the new `errors` array.
-  Empty results with errors may indicate an outage. Healthy boards still contribute
-  results. Live failures never return sample data. Details raise MCP tool errors
-  for mismatched modes, unknown IDs, withdrawn posts or provider failures.
-- Summaries add `source`, `external_id`, `application_url`, `source_url`,
-  `retrieved_at` (UTC), and `posted_at`. Details add plain-text `description`.
-  Missing fields, including skills, location and dates, can be null. Treat remote
-  text and links as untrusted data. The server never opens application links.
+## Optional configuration
 
-## Sources and configuration
+Copy [.env.example](.env.example) to an untracked .env only if needed. Use process
+environment variables or explicitly load the file from the project root.
 
-Edit `BOARDS` in [registry.py](src/career_agent/registry.py) and restart the server.
-Each entry uses a company display name, provider and public board identifier, e.g.
-`Board(company="GitLab", provider="greenhouse", board="gitlab")`. Keep each pair
-of provider and board unique. Verify new boards with a public list GET first.
+```powershell
+uv run --env-file .env --locked career-agent
+uv run --env-file .env --locked python scripts/index_smoke.py --refresh
+```
 
-| Provider | Initial list | Mapping |
-| --- | --- | --- |
-| [Greenhouse Job Board API](https://developers.greenhouse.io/job-board.html) | [GitLab](https://boards-api.greenhouse.io/v1/boards/gitlab/jobs?content=true) | Posting ID, decoded content and first_published. The official absolute_url is the posting and application entry point. |
-| [Lever Postings API](https://github.com/lever/postings-api) | [Zoox](https://api.lever.co/v0/postings/zoox?mode=json) | Separate hosted page and application URL. Description includes sections. Creation time does not establish publication time. |
-
-The registry limits coverage to configured boards and uses Lever's global instance.
-Company filtering skips unrelated boards. Other filters run locally on full public
-lists. Large boards can be slow. Each search runs up to three board requests at
-once with a 20-second HTTPX timeout per network operation. Transport failures and
-HTTP 408, 429, 500, 502, 503 and 504 get one retry after 0.3 seconds. A Retry-After
-header stops retries for that response. Duplicate IDs keep the first record in
-registry order. Distinct postings with similar titles stay separate. Details use
-the provider's single-posting GET. Listings can change between calls.
+Use a consistent working directory or absolute CAREER_DB path across clients.
+Do not put credentials in MCP arguments or commit SQLite data. Set provider keys
+only when your account permits local use. Jooble and Adzuna are skipped without
+credentials. For query feeds the refresh tool accepts a public role from
+`software engineer`, `data engineer`, `product manager`, `intern` or `designer`.
+Jooble and Adzuna also use region `India`, `United States` or `United Kingdom`.
+Defaults are software engineer and India. No free-form resume text goes to feeds.
 
 ## Offline checks
 
-```sh
+```powershell
 uv run --locked pytest -q
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
-Tests exercise Pydantic contracts, the [FastMCP client](https://gofastmcp.com/docs/clients/client),
-the installed stdio command and HTTPX mock responses. No public board is needed.
+Fixtures use temporary databases and mocked HTTP. The optional live commands
+above are separate from the tests.
