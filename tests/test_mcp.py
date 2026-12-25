@@ -34,6 +34,8 @@ def test_discovery_and_candidate_workflow():
                 "get_source_status",
                 "get_job_details",
                 "get_candidate_profile",
+                "process_resume",
+                "match_jobs",
             }
             profile = (await client.call_tool("get_candidate_profile")).data
             assert "Python" in profile.skills

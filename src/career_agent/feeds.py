@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+from datetime import UTC, datetime
 from typing import Literal, Protocol
 
 import httpx
@@ -19,12 +20,21 @@ def safe_log(record):
 
 logging.getLogger("httpx").addFilter(safe_log)
 
-Role = Literal["software engineer", "data engineer", "product manager", "intern", "designer"]
+Role = Literal[
+    "software engineer",
+    "backend developer",
+    "software engineering intern",
+    "data engineer",
+    "product manager",
+    "intern",
+    "designer",
+]
 Region = Literal["India", "United States", "United Kingdom"]
 COUNTRIES = {"India": "in", "United States": "us", "United Kingdom": "gb"}
 KEYS = {
     "jooble": ("JOOBLE_API_KEY",),
     "adzuna": ("ADZUNA_APP_ID", "ADZUNA_APP_KEY"),
+    "langsearch": ("LANGSEARCH_API_KEY",),
     "brave": ("BRAVE_API_KEY",),
 }
 
@@ -51,6 +61,7 @@ def normalize(name, row):
             application_url=row["applicationLink"],
             description=plain(row.get("description")),
             expires_at=row["expiryDate"],
+            updated_at=row.get("pubDate"),
             attribution=f"Himalayas - {uid}",
         )
     else:
@@ -102,9 +113,7 @@ class Feed:
     async def search(self, role, region):
         name = self.name
         if name == "himalayas":
-            data = await request(
-                self.client, "https://himalayas.app/jobs/api/search", params={"q": role}
-            )
+            return await himalayas(self.client, role, region)
         elif name == "remotive":
             data = await request(
                 self.client,
@@ -146,3 +155,77 @@ class Feed:
                 continue
         skipped = len(rows) - len(jobs)
         return Batch(jobs, [f"{name}: {skipped} invalid records"] if skipped else [])
+
+
+OFFSETS = {"India": {5.5}, "United Kingdom": {0}, "United States": {-5, -6, -7, -8, -9, -10}}
+
+
+def country_allowed(row, region):
+    countries = row.get("locationRestrictions") or []
+    zones = row.get("timezoneRestrictions") or []
+    if not isinstance(countries, list) or not isinstance(zones, list):
+        raise ValueError("Invalid restrictions")
+    if countries and region not in countries and COUNTRIES[region].upper() not in countries:
+        return False
+    return not zones or any(float(z) in OFFSETS[region] for z in zones)
+
+
+async def himalayas(client, role, region):
+    """Bound a single refresh, retaining good pages after an upstream failure."""
+    browse = os.getenv("HIMALAYAS_MODE", "search") == "browse"
+    pages = min(10, max(1, int(os.getenv("HIMALAYAS_PAGES") or 3)))
+    cap = min(200, max(1, int(os.getenv("HIMALAYAS_JOBS") or 60)))
+    base = "https://himalayas.app/jobs/api"
+    seen = set()
+    cursor = None
+    jobs = {}
+    errors = []
+    for page in range(1, pages + 1):
+        if browse:
+            params = {"limit": min(20, cap - len(jobs))}
+            if cursor:
+                params["cursor"] = cursor
+        else:
+            params = {
+                "q": role,
+                "country": COUNTRIES[region].upper(),
+                "page": page,
+                "sort": "recent",
+            }
+        try:
+            data = await request(client, base if browse else base + "/search", params=params)
+            rows = data["jobs"]
+            if not isinstance(rows, list):
+                raise ValueError
+            if not rows:
+                break
+            for row in rows[:20]:
+                try:
+                    if browse and not country_allowed(row, region):
+                        continue
+                    job = normalize("himalayas", row)
+                    if job.expires_at <= datetime.now(UTC):
+                        continue
+                    jobs[job.job_id] = job.model_copy(update={"eligible_country": region})
+                except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                    errors.append(f"himalayas: invalid record on page {page}")
+                if len(jobs) >= cap:
+                    break
+            if len(jobs) >= cap:
+                break
+            if browse:
+                cursor = data.get("nextCursor")
+                if not cursor:
+                    break
+                if not isinstance(cursor, str) or cursor in seen or len(cursor) > 2048:
+                    raise ValueError
+                seen.add(cursor)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            reason = (
+                f"HTTP {exc.response.status_code}"
+                if isinstance(exc, httpx.HTTPStatusError)
+                else type(exc).__name__
+            )
+            errors.append(f"himalayas: page {page} {reason}")
+            break
+    return Batch(list(jobs.values()), errors)

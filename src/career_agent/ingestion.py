@@ -27,6 +27,11 @@ def status():
             **storage.totals(db),
             sources=sources,
             brave_configured=configured("brave"),
+            langsearch_configured=configured("langsearch"),
+            discoveries=[
+                dict(r)
+                for r in db.execute("SELECT * FROM discoveries ORDER BY found DESC LIMIT 20")
+            ],
             runs=[dict(r) for r in db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 10")],
             errors=[
                 dict(r) for r in db.execute("SELECT * FROM errors ORDER BY rowid DESC LIMIT 20")

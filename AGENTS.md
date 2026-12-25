@@ -2,7 +2,7 @@
 
 CareerAgent is a personal MCP job index. Preserve Python 3.12, uv, standalone
 FastMCP and Pydantic v2. Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing
-provider contracts or permissions. Keep the six current tool names compatible.
+provider contracts or permissions. Keep the eight current tool names compatible.
 
 ## Boundaries
 
@@ -10,7 +10,7 @@ provider contracts or permissions. Keep the six current tool names compatible.
   Live mode uses company boards. Refresh is the explicit durable ingestion step.
 - Never substitute fictional jobs, submit applications, automate LinkedIn or Indeed,
   integrate Globe Hiring, or transmit profiles, secrets or resumes as search text.
-  Keep orchestration, AI ranking and RAG out of discovery.
+  Keep local ranking independent of discovery. No hosted LLM or RAG.
 - Use official documented APIs and provider attribution. Retain remote feed URLs,
   expiration checks and request cooldowns. Treat every remote field as untrusted.
 - No arbitrary URL fetching. Page access requires operator review, exact URL
@@ -44,3 +44,13 @@ uv run --locked pytest -q
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
+
+## Phase 4 privacy and quality
+
+Read PHASE4.md. Keep uploads, parsed evidence, skills and vectors local. MCP
+responses go to the calling client. Use synthetic inputs for demonstrations.
+Only explicit, validated public roles and regions may reach search providers.
+Never auto-crawl search links or infer credentials, education or work authorization.
+Do not overwrite disabled registry rows during seed migrations. Do not clear feed
+cooldowns for tests. Verify the optional UI and embeddings with
+`uv run --locked --all-extras pytest -q` in addition to the base suite.

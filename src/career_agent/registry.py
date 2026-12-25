@@ -30,3 +30,14 @@ SEEDS = {
     },
 }
 FEEDS = ("himalayas", "remotive", "jooble", "adzuna")
+
+# Inserted once by the v3 migration. Never override a user's label or disabled flag.
+SEEDS["greenhouse"].update(
+    canonical="Canonical",
+    singlestore="SingleStore",
+    groww="Groww",
+    hackerrank="HackerRank",
+    zscaler="Zscaler",
+)
+SEEDS["lever"].update(hevodata="Hevo Data", Wayground="Wayground", weekdayworks="Weekday")
+SEEDS["ashby"].update(aiprise="AiPrise", atlan="Atlan", sarvam="Sarvam")

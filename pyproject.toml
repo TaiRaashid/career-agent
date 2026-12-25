@@ -1,20 +1,31 @@
 [project]
 name = "career-agent"
 version = "0.1.0"
-description = "Read-only MCP tools for sample and live job discovery"
+description = "Local resume matching and multi-source job discovery over MCP"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "aiohttp>=3.14.5",
     "beautifulsoup4>=4.15.0",
+    "defusedxml>=0.7.1",
     "fastmcp==4.2.11",
     "httpx>=0.28,<1",
     "protego>=0.7.0",
     "pydantic>=2,<3",
+    "pypdf>=7.4.2",
 ]
 
 [project.scripts]
 career-agent = "career_agent.server:main"
+career-ingest = "career_agent.ingest:main"
+
+[project.optional-dependencies]
+ui = [
+    "streamlit>=1.69.0",
+]
+semantic = [
+    "numpy>=2.5.5",
+]
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
@@ -23,6 +34,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "python-docx>=1.2.0",
     "ruff>=0.17.8",
 ]
 

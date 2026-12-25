@@ -13,6 +13,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources(
  key TEXT PRIMARY KEY, provider TEXT, board TEXT, company TEXT, enabled INTEGER DEFAULT 1,
  checked TEXT, success TEXT, error TEXT, count INTEGER, next_request REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS discoveries(
+ url TEXT, origin TEXT, query TEXT, source TEXT, state TEXT, found TEXT,
+ PRIMARY KEY(url,origin,query));
 CREATE TABLE IF NOT EXISTS runs(
  id INTEGER PRIMARY KEY, started TEXT, finished TEXT, seconds REAL, fetched INTEGER,
  duplicates INTEGER, indexed INTEGER);
@@ -46,7 +49,7 @@ def connect():
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA journal_mode=WAL")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 3:
             db.executescript(SCHEMA)
             for provider, boards in SEEDS.items():
                 for slug, name in boards.items():
@@ -59,7 +62,7 @@ def connect():
                 db.execute(
                     "INSERT OR IGNORE INTO sources(key,provider) VALUES(?,?)", (feed, feed)
                 )
-            db.execute("PRAGMA user_version=2")
+            db.execute("PRAGMA user_version=3")
             db.commit()
         with db:
             yield db

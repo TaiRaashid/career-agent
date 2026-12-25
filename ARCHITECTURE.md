@@ -4,6 +4,7 @@
 
 ```text
 discover_job_sources -> catalog.py -> verified boards -> SQLite sources
+                              |----> LangSearch -> candidates + verified ATS boards
                               |----> Brave URL suggestions (no automatic fetch)
                               |----> pages.py -> authorized JSON-LD snapshots
 refresh_job_index -> ingestion.py -> sources.py (company boards)
@@ -13,9 +14,9 @@ search_jobs / get_job_details -> sample, indexed read or direct board read
 get_source_status -> SQLite sources, runs, errors, active counts
 ```
 
-The candidate profile is isolated from the provider interfaces. A future resume
-matcher can search locally with private skills and share only approved public role
-categories with network providers. Current matching is lexical.
+The sample profile remains fictional. `process_resume` and the local Streamlit
+app use profile.py to extract reviewable evidence. `match_jobs` calls matching.py
+against the local index. No search provider receives the parsed profile.
 
 ## Contracts and lifecycle
 
@@ -52,7 +53,7 @@ categories with network providers. Current matching is lexical.
 | [Greenhouse](https://developers.greenhouse.io/job-board.html) | Public job list with content and single-posting GET. Decode HTML. Preserve first_published and absolute_url. |
 | [Lever](https://github.com/lever/postings-api) | Global public postings in JSON and individual GET. Preserve hostedUrl and applyUrl. Creation time is not a publication date. |
 | [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Public board GET. Only isListed=true appears. Use publishedAt. Details filter the board. |
-| [Himalayas](https://himalayas.app/api) | First role search page. Preserve applicationLink and show the Himalayas attribution link. Use guid and expiryDate. pubDate is the update date. Follow [API terms, clause 113](https://himalayas.app/terms). |
+| [Himalayas](https://himalayas.app/api) | Bounded role and country pages or browse cursors. Preserve applicationLink and show the Himalayas attribution link. Use guid and expiryDate. pubDate is the update date. Follow [API terms, clause 113](https://himalayas.app/terms). |
 | [Remotive](https://github.com/remotive-com/remote-jobs-api) | Software-development category, up to 100 results. Public postings are delayed. Show Remotive by name and link to the supplied job URL. No signup gate or downstream job board redistribution. |
 | [Jooble](https://help.jooble.org/en/support/solutions/articles/60001448238) | Optional authorized search POST with keywords and location, first page. Use the country permitted by the API key. |
 | [Adzuna](https://developer.adzuna.com/docs/search) | Optional first 20 results with keyword and country. Keep the redirect link. Personal use only here. Review [plan and attribution rules](https://developer.adzuna.com/docs/terms_of_service) before any other use. |
@@ -94,3 +95,53 @@ Static anchors and JobPosting JSON-LD are supported. ATS links use a validated
 slug with a fixed provider API origin. Automatically discovered boards use their
 slug as the registry label until the operator supplies a display name via upsert.
 The endpoint must return valid public listings before a new board is saved.
+
+## Phase 4 retrieval and score
+
+The parser extracts explicit labeled sections and dictionary skill mentions.
+Each evidence section keeps up to 30 lines with 200 characters per line.
+Preference headings and explicit overrides are separate from recommendations.
+Missing years and graduation years remain unknown. The heuristics do not prove
+proficiency, graduation, visa eligibility or employment history.
+
+The matcher generates a private FTS5 query from normalized role, skill, level and
+location tokens. It quotes terms and uses a bound parameter. BM25 gives title
+and location more weight. Up to 500 visible candidates go to scoring. Senior
+titles are excluded for entry and internship searches. Intern searches require
+an internship title. Location labels distinguish positive country or city
+evidence, global listings and uncertain remote status. An explicitly different
+location is filtered. Text matching cannot guarantee availability or residency.
+
+- Role overlap earns up to 30 points using the best target role.
+- Skills earn up to 35 points, the matched count divided by the larger of three
+  or the number of recognized skills in the posting.
+- A positive location match earns 20 and a matching level earns 15.
+- Each recognized but unestablished prerequisite costs 20, capped at 50.
+  A separate list of other skill mentions avoids representing every mention
+  as mandatory. Output is floored at zero. Ties use the stable ID.
+
+Optional semantic.py fits a small latent semantic analysis model per request.
+It projects TF-IDF vectors onto up to 24 corpus dimensions using NumPy SVD
+with up to 512 shared terms. Local cosine similarity contributes 10% of the
+final score. Small samples, missing libraries and inference errors return the
+lexical ordering with the fallback labeled. No vector or profile cache exists.
+
+## Phase 4 discovery
+
+Schema version 3 adds discoveries keyed by URL, origin and query and seeds
+additional verified boards with INSERT OR IGNORE. Prior disabled rows survive.
+The LangSearch adapter uses [the official POST API](https://docs.langsearch.com/api/web-search-api)
+with a bearer token and a fixed query template from validated role and region
+labels. Search snippets are discarded. Stripped URLs, discovery time, origin,
+sanitized query, detected source key and verification state are persisted.
+The automatic step only checks fixed public board APIs. A pending career page
+still needs independent terms review and the exact local allowlist permission.
+The page adapter records discovered ATS provenance too. Brave suggestions
+stay transient.
+
+Himalayas search uses page 1 onward, country, role and recent sorting. Short
+pages are valid. Browse sends limit and nextCursor, then checks listed countries
+and standard UTC offsets locally. Empty restrictions are unrestricted. A page
+budget, job cap and cursor loop detection bound the walk. Partial failures retain
+the good records and the prior snapshot. The provider's pubDate becomes
+updated_at, not posted_at. Job timestamps, links and attribution survive storage.

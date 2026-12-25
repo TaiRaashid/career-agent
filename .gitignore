@@ -51,3 +51,7 @@ build/
 *.egg-info/
 .idea/
 .vscode/
+
+.streamlit/secrets.toml
+*.docm
+*.odt

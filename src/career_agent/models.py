@@ -39,6 +39,8 @@ class JobSummary(BaseModel, frozen=True):
     source_url: HttpUrl | None = None
     retrieved_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
     attribution: str | None = None
+    updated_at: AwareDatetime | None = None
+    eligible_country: str | None = None
     expires_at: AwareDatetime | None = None
     posted_at: datetime | None = None
 

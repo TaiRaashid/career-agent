@@ -1,26 +1,29 @@
-# CareerAgent | Phase 3
+# CareerAgent | Phase 4
 
-A personal, local MCP server for finding and indexing public job postings. Use the
-index for repeated searches. Applicant data stays out of discovery requests.
-There is no resume parser, AI ranking, browser automation or submission capability.
+CareerAgent indexes public postings and ranks jobs against a resume locally.
+No API key, paid service or hosted language model is required. Nothing applies
+to jobs. Eight MCP tools and an optional Streamlit app share one SQLite index.
+
+**[Phase 4 guide](PHASE4.md)** covers uploads, ranking, LangSearch, zero-cost
+discovery and Codex MCP setup. For a local-only review use the Streamlit app.
+MCP inputs and profile outputs are visible to the calling host.
 
 ## Start here
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these
-commands from the repository root. The project pins Python 3.12.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run
+from the repository root. The project pins Python 3.12.
 
 ```powershell
 uv sync --locked
-uv run --locked python scripts/smoke.py
-uv run --locked python scripts/index_smoke.py --refresh
-uv run --locked python scripts/index_smoke.py
+uv run --locked career-ingest
+uv run --locked python scripts/match_demo.py
+uv run --locked --all-extras streamlit run app.py
 ```
 
-1. The sample check uses fictional jobs offline.
-2. The refresh starts the installed server over stdio, contacts enabled providers,
-   writes SQLite, prints errors and counts, then looks up Python jobs locally.
-3. The last command opens the saved index in another process without network discovery.
-   An empty database needs its first refresh. Provider availability and counts vary.
+Open http://127.0.0.1:8501 to paste text or upload a PDF or DOCX. The demo uses
+synthetic skills and real stored jobs via process_resume and match_jobs.
+For a separate offline sample check run `uv run --locked python scripts/smoke.py`.
+Inspect saved jobs with `uv run --locked python scripts/index_smoke.py`.
 
 Start the server directly with `uv run --locked career-agent`. It waits for MCP
 messages on stdio. Use Ctrl+C to stop it. No API keys are required for public
@@ -92,8 +95,8 @@ its public listings. Reuse the same provider and slug to change its display name
 ```
 
 Verification may contact a provider. Disabled sources disappear from retrieval.
-Enable before reverifying. Web discovery needs a Brave key and returns candidate
-links only. The page example is illustrative and blocked by default. Approve
+Enable before reverifying. The default web provider needs a Brave key and returns candidate links only.
+Select langsearch with its own key for verified board discovery and provenance. The page example is illustrative and blocked by default. Approve
 only exact public URLs whose terms and permissions allow this use. Page discovery
 checks robots, extracts JSON-LD and links, and verifies newly detected boards
 before registering them. Revisit via the page action to refresh page data.
@@ -113,8 +116,8 @@ Use a consistent working directory or absolute CAREER_DB path across clients.
 Do not put credentials in MCP arguments or commit SQLite data. Set provider keys
 only when your account permits local use. Jooble and Adzuna are skipped without
 credentials. For query feeds the refresh tool accepts a public role from
-`software engineer`, `data engineer`, `product manager`, `intern` or `designer`.
-Jooble and Adzuna also use region `India`, `United States` or `United Kingdom`.
+`software engineer`, `data engineer`, `product manager`, `intern` or `designer`, plus `backend developer` and `software engineering intern`.
+Himalayas, Jooble and Adzuna also use region `India`, `United States` or `United Kingdom`.
 Defaults are software engineer and India. No free-form resume text goes to feeds.
 
 ## Offline checks

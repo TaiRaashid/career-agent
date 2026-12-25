@@ -1,5 +1,7 @@
 """CareerAgent MCP tools. Offline retrieval is independent of ingestion."""
 
+import re
+from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx
@@ -10,7 +12,9 @@ from pydantic import Field
 from . import catalog, ingestion, storage
 from .discovery import discover, matches
 from .feeds import Region, Role
+from .matching import Results, rank
 from .models import CandidateProfile, Job, JobId, Mode, SearchResults, Text
+from .profile import Level, Profile, parse, read_upload
 from .registry import Board
 from .samples import PROFILE
 
@@ -77,11 +81,15 @@ async def discover_job_sources(
     board: Board | None = None,
     key: Text | None = None,
     url: str | None = None,
+    web_provider: Literal["brave", "langsearch"] = "brave",
+    region: Region = "India",
     role: Role = "software engineer",
 ) -> dict:
-    """Upsert a board, verify or toggle by key, search Brave, or inspect an approved page."""
+    """Upsert a board, verify or toggle by key, search web, or inspect an approved page."""
     try:
         if action == "web":
+            if web_provider == "langsearch":
+                return await catalog.LangSearch().links(role, region)
             search: catalog.WebSearch = catalog.Brave()
             return {"links": await search.links(role)}
         if action == "page" and url:
@@ -95,7 +103,7 @@ async def discover_job_sources(
                 if source.key == key:
                     return await catalog.verify(source)
             return await ingestion.refresh([key], role)
-    except (httpx.HTTPError, KeyError, TypeError) as exc:
+    except (httpx.HTTPError, KeyError, TypeError, AttributeError) as exc:
         raise ToolError(f"Discovery failed: {type(exc).__name__}") from None
     except ValueError:
         raise ToolError("Check source key, provider configuration or response") from None
@@ -114,6 +122,54 @@ async def refresh_job_index(
 def get_source_status() -> dict:
     """Read local health, configuration flags, index counts and recent runs and errors."""
     return ingestion.status()
+
+
+@mcp.tool
+def process_resume(
+    text: str | None = None,
+    filename: str | None = None,
+    roles: list[Text] | None = None,
+    locations: list[Text] | None = None,
+    level: Level = "any",
+    years: Annotated[float, Field(ge=0, le=80)] | None = None,
+) -> Profile:
+    """Extract a reviewable profile locally from text or a PDF/DOCX basename in uploads/.
+
+    Results are shared with the calling MCP host. Use the local UI for private review.
+    """
+    try:
+        if (text is None) == (filename is None):
+            raise ValueError
+        if filename:
+            if not re.fullmatch(r"[a-zA-Z0-9_ -]+\.(?:pdf|docx)", filename, re.I):
+                raise ValueError
+            folder = Path("uploads")
+            file = folder / filename
+            if (
+                folder.resolve() != Path.cwd() / "uploads"
+                or file.resolve().parent != folder.resolve()
+                or file.is_symlink()
+                or not file.is_file()
+                or file.stat().st_size > 5000000
+            ):
+                raise ValueError
+            text = read_upload(filename, file.read_bytes())
+        return parse(text or "", roles, locations, level, years)
+    except (OSError, ValueError):
+        raise ToolError(
+            "Provide readable text or a local uploads/ PDF or DOCX up to 5 MB."
+        ) from None
+
+
+@mcp.tool
+def match_jobs(
+    profile: Profile, limit: Annotated[int, Field(ge=1, le=50)] = 10, use_semantic: bool = False
+) -> Results:
+    """Rank indexed jobs locally. Check gaps and geography before assuming eligibility."""
+    try:
+        return rank(profile, limit, use_semantic)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
 
 
 def main() -> None:
