@@ -1,11 +1,12 @@
 [project]
 name = "career-agent"
 version = "0.1.0"
-description = "Read-only MCP tools for fictional job discovery"
+description = "Read-only MCP tools for sample and live job discovery"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp==4.2.11",
+    "httpx>=0.28,<1",
     "pydantic>=2,<3",
 ]
 

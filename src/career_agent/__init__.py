@@ -1,1 +1,1 @@
-"""CareerAgent's fictional job discovery tools."""
+"""CareerAgent's read-only job discovery tools."""

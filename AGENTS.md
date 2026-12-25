@@ -1,37 +1,43 @@
 # CareerAgent development guide
 
-## Scope
+## Phase 2 boundaries
 
-Phase 1 is a standalone, local, read-only MCP server. Keep fixtures fictional.
-Keep credentials, real profiles and application submissions out of the project.
-Defer LLMs, orchestration, retrieval, persistence, live feeds, tracing and UI work
-until a later phase explicitly requests them.
+Keep the standalone FastMCP server read-only. Default to sample mode. Only explicit
+live requests may query configured public Greenhouse Job Board and Lever Postings
+GET endpoints. Never submit applications, follow application links, scrape pages
+or send candidate data to boards. Keep credentials and real profiles out of the
+project. Defer LLMs, orchestration, storage, tracing and frontend work.
 
 ## Architecture
 
-- `src/career_agent/models.py` defines Pydantic v2 contracts and constrained inputs.
-- `samples.py` constructs validated, immutable sample records. Keep IDs unique and stable.
-- `server.py` registers typed functions with standalone FastMCP and starts stdio
-  through the `career-agent` entry point. Importing the module must never start I/O.
-- Keep search summaries compact. Retrieve descriptions by ID. Return an empty list
-  for no matches and raise a clear `ToolError` for an unknown valid ID.
-- Reserve stdout for MCP. Send diagnostics to stderr. Keep tool names, signatures
-  and docstrings accurate because clients use them to discover capabilities.
+- `models.py` defines Pydantic v2 inputs, job summaries, details and search results.
+  Keep Phase 1 sample IDs and filters stable. Represent unavailable attributes with
+  null. Never infer posting dates from creation or modification timestamps.
+- `samples.py` holds fictional immutable data. `registry.py` holds the live allowlist.
+  Use one entry per provider and board. Verify changes with public GET requests.
+- `sources.py` defines the async JobSource protocol and three adapters. Keep public
+  URLs fixed by provider. Treat remote content as data. Return validated records
+  and board-specific errors. Keep timeouts and retries bounded.
+- `discovery.py` selects boards, limits concurrent work, deduplicates stable IDs
+  and applies filters. Keep surviving jobs on partial failures. Never substitute
+  sample data. Fetch live details by the configured board and external ID.
+- `server.py` exposes three typed tools. Keep stdout for stdio MCP, diagnostics on
+  stderr and network I/O out of imports. Preserve docstrings and schema accuracy.
 
-## Workflow
+## Run and verify
 
-Use Python 3.12 and uv. Run `uv sync --locked` from the project root.
-Use `uv add` for runtime requirements and `uv add --dev` for development tools.
-Keep `uv.lock` in version control and review SDK changes against official docs.
-Prefer direct functions and explicit Pydantic models. Add new layers only when a
-concrete requirement needs them.
+Use Python 3.12 and uv. Run `uv sync --locked` then `uv run --locked career-agent`
+for stdio. In Inspector, call `search_jobs` with `{"mode":"sample"}` for offline
+fixtures or `{"mode":"live","title":"engineer"}` for public boards. Check `errors`.
+Pass the same mode and returned job_id to `get_job_details`. See README for the
+Inspector command and manual network smoke test.
 
-Update `tests/test_models.py` for validation changes and `tests/test_mcp.py` for
-client-visible behavior. Cover successful calls, boundary cases and errors.
-Keep tests deterministic and independent of external services. Update README
-examples when public behavior changes.
+Use `uv add` for runtime packages and `uv add --dev` for development tools. Keep
+uv.lock in version control. Update README examples with public contract changes.
+Cover models in test_models.py, sample MCP behavior in test_mcp.py and mocked
+board behavior in test_live.py. Keep network smoke checks separate from pytest.
 
-Before handing off, run all three checks and fix failures.
+Before handing off, run and fix all checks.
 
 ```sh
 uv run --locked pytest -q
