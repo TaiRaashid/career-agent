@@ -4,9 +4,12 @@ import hashlib
 import logging
 import os
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Literal, Protocol
+from xml.etree.ElementTree import ParseError
 
 import httpx
+from defusedxml.ElementTree import fromstring
 
 from .models import Job
 from .sources import Batch, plain, request
@@ -52,7 +55,31 @@ class QuerySource(Protocol):
 
 
 def normalize(name, row):
-    if name == "himalayas":
+    if name == "jobicy":
+        if not isinstance(row["id"], (int, str)) or isinstance(row["id"], bool):
+            raise ValueError
+        uid = str(row["id"])
+        fields = dict(
+            company=row["companyName"],
+            remote=True,
+            location=row.get("jobGeo") or None,
+            description=plain(row.get("jobDescription")),
+            posted_at=row.get("pubDate"),
+            source_url=row["url"],
+            application_url=row["url"],
+            attribution="Jobicy - " + row["url"],
+        )
+    elif name == "arbeitnow":
+        uid = row["slug"]
+        fields = dict(
+            company=row["company_name"],
+            remote=row.get("remote"),
+            location=row.get("location") or None,
+            description=plain(row.get("description")),
+            source_url=row["url"],
+            attribution="Arbeitnow - " + row["url"],
+        )
+    elif name == "himalayas":
         uid = row["guid"]
         fields = dict(
             company=row["companyName"],
@@ -103,9 +130,53 @@ def normalize(name, row):
         job_id=f"{name}:feed:{token(uid)}",
         external_id=uid,
         source=name,
-        title=row["title"],
+        title=row["jobTitle" if name == "jobicy" else "title"],
         **fields,
     )
+
+
+async def programming_feed(client):
+    response = await client.get(
+        "https://weworkremotely.com/categories/remote-programming-jobs.rss"
+    )
+    response.raise_for_status()
+    if len(response.content) > 5_000_000:
+        raise ValueError("Oversized feed")
+    try:
+        channel = fromstring(response.content, forbid_dtd=True).find("channel")
+    except ParseError as exc:
+        raise ValueError("Malformed feed") from exc
+    if channel is None:
+        raise ValueError("Invalid RSS channel")
+    jobs = []
+    items = channel.findall("item")[:100]
+    for item in items:
+        try:
+            company, title = item.findtext("title", "").split(": ", 1)
+            link = item.findtext("link")
+            if not link or not link.startswith("https://weworkremotely.com/remote-jobs/"):
+                raise ValueError
+            uid = item.findtext("guid") or link
+            date = item.findtext("pubDate")
+            jobs.append(
+                Job(
+                    job_id=f"wwr:feed:{token(uid)}",
+                    external_id=uid,
+                    source="wwr",
+                    title=title,
+                    company=company,
+                    location=item.findtext("region") or None,
+                    remote=True,
+                    description=plain(item.findtext("description")),
+                    source_url=link,
+                    posted_at=parsedate_to_datetime(date) if date else None,
+                    attribution="We Work Remotely - " + link,
+                )
+            )
+        except (TypeError, ValueError, OverflowError):
+            continue
+    skipped = len(items) - len(jobs)
+    return Batch(jobs, [f"wwr: {skipped} invalid records"] if skipped else [])
 
 
 class Feed:
@@ -115,8 +186,21 @@ class Feed:
 
     async def search(self, role, region):
         name = self.name
+        if name == "wwr":
+            return await programming_feed(self.client)
         if name == "himalayas":
             return await himalayas(self.client, role, region)
+        elif name == "jobicy":
+            data = await request(
+                self.client,
+                "https://jobicy.com/api/jobs",
+                params={"count": 100, "industry": "engineering"},
+                retries=0,
+            )
+        elif name == "arbeitnow":
+            data = await request(
+                self.client, "https://www.arbeitnow.com/api/job-board-api", retries=0
+            )
         elif name == "remotive":
             data = await request(
                 self.client,
@@ -147,7 +231,7 @@ class Feed:
             )
         else:
             raise ValueError("Unsupported feed")
-        rows = data["results" if name == "adzuna" else "jobs"]
+        rows = data[{"adzuna": "results", "arbeitnow": "data"}.get(name, "jobs")]
         if not isinstance(rows, list):
             raise ValueError("Invalid feed")
         jobs = []

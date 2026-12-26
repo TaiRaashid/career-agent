@@ -18,12 +18,15 @@ from .sources import plain, throttle
 
 AGENT = "CareerAgent"
 ATS = {
+    "jobs.smartrecruiters.com": "smartrecruiters",
+    "careers.smartrecruiters.com": "smartrecruiters",
     "boards.greenhouse.io": "greenhouse",
     "job-boards.greenhouse.io": "greenhouse",
     "jobs.lever.co": "lever",
     "jobs.ashbyhq.com": "ashby",
 }
 BLOCKED = (
+    "smartrecruiters.com",
     "linkedin.com",
     "indeed.com",
     "globehiring.com",

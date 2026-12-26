@@ -3,6 +3,7 @@
 import asyncio
 import os
 import time
+from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -11,7 +12,15 @@ from .feeds import Feed, QuerySource, configured
 from .registry import FEEDS, Board
 from .sources import ADAPTERS, Batch, pace
 
-COOLDOWN = {"remotive": 21600, "himalayas": 3600, "jooble": 900, "adzuna": 900}
+COOLDOWN = {
+    "wwr": 3600,
+    "jobicy": 3600,
+    "arbeitnow": 3600,
+    "remotive": 21600,
+    "himalayas": 3600,
+    "jooble": 900,
+    "adzuna": 900,
+}
 
 
 def budget(name, default, cap):
@@ -82,6 +91,21 @@ async def refresh(keys=None, role="software engineer", region="India"):
                         board = Board.model_validate(source)
                         batch = await ADAPTERS[board.provider](board, client).fetch()
             except httpx.HTTPStatusError as exc:
+                retry = exc.response.headers.get("retry-after")
+                if retry:
+                    try:
+                        until = (
+                            time.time() + int(retry)
+                            if retry.isdecimal()
+                            else parsedate_to_datetime(retry).timestamp()
+                        )
+                    except (ValueError, TypeError, OverflowError, OSError):
+                        until = time.time() + 3600
+                    with storage.connect() as db:
+                        db.execute(
+                            "UPDATE sources SET next_request=max(next_request,?) WHERE key=?",
+                            (until, key),
+                        )
                 batch = Batch([], [f"{key}: HTTP {exc.response.status_code}"])
             except (
                 httpx.HTTPError,

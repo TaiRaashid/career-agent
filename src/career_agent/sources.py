@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import unescape
@@ -244,4 +245,67 @@ class Ashby(PublicBoard):
         )
 
 
-ADAPTERS = {"greenhouse": Greenhouse, "lever": Lever, "ashby": Ashby}
+class SmartRecruiters(PublicBoard):
+    """A bounded India window. Details provide the public posting and application URLs."""
+
+    def url(self, external_id):
+        base = f"https://api.smartrecruiters.com/v1/companies/{self.config.board}/postings"
+        return f"{base}/{external_id}" if external_id else base
+
+    def normalize(self, row):
+        location = row.get("location") or {}
+        sections = row.get("jobAd", {}).get("sections", {})
+        if row.get("active") is False:
+            raise ValueError
+        return self.job(
+            str(row["id"]),
+            title=row["name"],
+            posted_at=row.get("releasedDate"),
+            location=location.get("fullLocation")
+            or ", ".join(filter(None, [location.get("city"), location.get("country")]))
+            or None,
+            remote=location.get("remote"),
+            source_url=row["postingUrl"],
+            application_url=row.get("applyUrl"),
+            description="\n".join(
+                filter(
+                    None,
+                    (plain(v.get("text")) for v in sections.values() if isinstance(v, dict)),
+                )
+            )
+            or None,
+        )
+
+    async def fetch(self, external_id=None):
+        jobs, errors = [], []
+        try:
+            if external_id:
+                ids = [external_id]
+            else:
+                size = max(1, min(20, int(os.getenv("SMART_WINDOW") or 5)))
+                page = await request(
+                    self.client, self.url(None), params={"country": "in", "limit": size}
+                )
+                if not isinstance(page["content"], list):
+                    raise ValueError
+                ids = [str(row["id"]) for row in page["content"][:size]]
+            for uid in dict.fromkeys(ids):
+                if not re.fullmatch("[a-zA-Z0-9_-]{1,100}", uid):
+                    raise ValueError
+                row = await request(self.client, self.url(uid))
+                if str(row["id"]) != uid:
+                    raise ValueError
+                jobs.append(self.normalize(row))
+        except httpx.HTTPStatusError as exc:
+            errors.append(f"{self.config.key}: HTTP {exc.response.status_code}")
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            errors.append(f"{self.config.key}: {type(exc).__name__}")
+        return Batch(jobs, errors)
+
+
+ADAPTERS = {
+    "greenhouse": Greenhouse,
+    "lever": Lever,
+    "ashby": Ashby,
+    "smartrecruiters": SmartRecruiters,
+}

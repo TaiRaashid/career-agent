@@ -1,12 +1,14 @@
 """Bootstrap once. SQLite owns subsequent changes."""
 
+import csv
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from .models import Text
 
-Provider = Literal["greenhouse", "lever", "ashby"]
+Provider = Literal["greenhouse", "lever", "ashby", "smartrecruiters"]
 
 
 class Board(BaseModel, frozen=True):
@@ -19,38 +21,9 @@ class Board(BaseModel, frozen=True):
         return f"{self.provider}:{self.board}"
 
 
-SEEDS = {
-    "greenhouse": {"gitlab": "GitLab", "stripe": "Stripe", "grafanalabs": "Grafana Labs"},
-    "lever": {"zoox": "Zoox", "meesho": "Meesho", "palantir": "Palantir"},
-    "ashby": {
-        "linear": "Linear",
-        "notion": "Notion",
-        "supabase": "Supabase",
-        "posthog": "PostHog",
-    },
-}
-FEEDS = ("himalayas", "remotive", "jooble", "adzuna")
-
-# Inserted once by the v3 migration. Never override a user's label or disabled flag.
-SEEDS["greenhouse"].update(
-    canonical="Canonical",
-    singlestore="SingleStore",
-    groww="Groww",
-    hackerrank="HackerRank",
-    zscaler="Zscaler",
-)
-SEEDS["lever"].update(hevodata="Hevo Data", Wayground="Wayground", weekdayworks="Weekday")
-SEEDS["ashby"].update(aiprise="AiPrise", atlan="Atlan", sarvam="Sarvam")
-
-SEEDS["greenhouse"].update(
-    databricks="Databricks",
-    rubrik="Rubrik",
-    twilio="Twilio",
-    coinbase="Coinbase",
-    mongodb="MongoDB",
-    elastic="Elastic",
-    okta="Okta",
-    newrelic="New Relic",
-)
-SEEDS["lever"].update(jumpcloud="JumpCloud", bazaarvoice="Bazaarvoice", paytm="Paytm")
-SEEDS["ashby"]["zapier"] = "Zapier"
+SEEDS = {}
+with Path(__file__).with_name("boards.csv").open(encoding="utf8") as stream:
+    for row in csv.DictReader(stream):
+        board = Board.model_validate(row)
+        SEEDS.setdefault(board.provider, {})[board.board] = board.company
+FEEDS = ("himalayas", "remotive", "jooble", "adzuna", "jobicy", "wwr", "arbeitnow")

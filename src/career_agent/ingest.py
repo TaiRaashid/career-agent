@@ -14,14 +14,20 @@ from .ingestion import refresh
 from .registry import Board
 
 
-async def import_boards(path):
+def load_boards(path):
     if path.suffix.lower() not in (".csv", ".json") or path.stat().st_size > 500000:
         raise ValueError("Provide a local JSON or CSV file under 500 KB")
     with path.open(encoding="utf-8-sig") as f:
         rows = json.load(f) if path.suffix.lower() == ".json" else list(csv.DictReader(f))
-    if not isinstance(rows, list) or len(rows) > 100:
-        raise ValueError("Expected up to 100 boards")
-    boards = [Board.model_validate(row) for row in rows]
+    if not isinstance(rows, list) or len(rows) > 1000:
+        raise ValueError("Expected up to 1000 boards")
+    return [Board.model_validate(row) for row in rows]
+
+
+async def import_boards(path):
+    boards = load_boards(path)
+    if len(boards) > 100:
+        raise ValueError("Use career-discover for large imports")
     report = {"verified": [], "skipped": [], "errors": []}
     for board in boards:
         with storage.connect() as db:

@@ -1,4 +1,4 @@
-# CareerAgent | Phase 5
+# CareerAgent | Phase 6
 
 CareerAgent indexes public postings and ranks jobs against a resume locally.
 No API key, paid service or hosted language model is required. Nothing applies
@@ -27,7 +27,30 @@ Inspect saved jobs with `uv run --locked python scripts/index_smoke.py`.
 
 Start the server directly with `uv run --locked career-agent`. It waits for MCP
 messages on stdio. Use Ctrl+C to stop it. No API keys are required for public
-boards, Himalayas or Remotive.
+boards, Himalayas, Remotive, Jobicy, Arbeitnow or We Work Remotely.
+
+## See more employers
+
+The UI defaults to one opening per employer and 25 entries per page. Expand
+additional openings at each employer, or switch to pure relevance, a cap of two
+or five, or grouped results. Choose 10, 25, 50 or 100 entries and change pages.
+Save and dismiss actions persist locally by posting ID. Saved and dismissed
+views reflect the current matching profile, active postings and filters.
+Use the description toggle to read the full indexed text. Confirm current
+availability, country restrictions and work authorization at the source.
+
+The sidebar starts at 500 postings per retrieval pass unless CAREER_PASS_SIZE
+is set. Increase it up to 2,000 or choose Exhaustive for all visible jobs.
+The optional semantic pool defaults to 500 and accepts 1-2,000. Smaller pools
+can fall back to lexical scoring. Filters and paging reuse the current ranking.
+Inspect source timestamps and failures under Index coverage and refresh history.
+Refresh manually in the terminal. A full refresh may take several minutes.
+
+Run an offline comparison with a synthetic India entry-level engineering profile.
+
+~~~powershell
+uv run --locked python scripts/diversity_demo.py
+~~~
 
 ## Matching quality and coverage
 
@@ -46,7 +69,7 @@ uv run --locked python scripts/evaluate.py --index
 
 The first command summarizes the local index. The second uses synthetic data.
 The last compares bounded and exhaustive lexical results for two profiles on
-saved jobs. Set CAREER_PASS_SIZE to change each pass (default 200, range 1-2000).
+saved jobs. Set CAREER_PASS_SIZE to change each pass (MCP default 200, range 1-2000).
 MCP match_jobs accepts exhaustive=true for a full scan.
 See [architecture and measurement details](ARCHITECTURE.md).
 
@@ -54,15 +77,30 @@ See [architecture and measurement details](ARCHITECTURE.md).
 
 Use a UTF-8 CSV with header company,provider,board or a JSON array of objects
 with those fields. GitLab,greenhouse,gitlab is an example row. Use greenhouse,
-lever or ashby and a board identifier. Maximum 100 rows and 500,000 bytes.
-Verify the employer name independently. The importer checks public endpoints,
-skips existing keys including disabled boards, and registers verified additions.
-Run ingestion separately to refresh the index.
+lever, ashby or smartrecruiters and a public company identifier. The discovery CLI
+accepts up to 1,000 rows and 500,000 bytes. Review the employer name independently.
+The [seed registry](src/career_agent/boards.csv) is also an example file.
 
 ~~~powershell
-uv run --locked career-ingest --import-boards ./boards.csv
-$env:LEVER_PAGES = "10"
+uv run --locked career-discover --import-boards ./boards.csv --budget 10
+uv run --locked career-discover --budget 10
+uv run --locked career-discover --budget 0
 uv run --locked career-ingest
+~~~
+
+The first command queues and verifies new boards. The second continues pending
+work, including retries when due. Zero budget shows recent discoveries without
+checking boards. Duplicate keys and disabled sources are skipped. Board verification
+does not ingest jobs. The legacy career-ingest --import-boards option still
+verifies and snapshots up to 100 imports immediately.
+
+Only review pages whose terms you have checked and whose exact URLs you have
+added to CAREER_ALLOWED_URLS. Search results never authorize a page visit.
+The second command below requires a locally supplied LANGSEARCH_API_KEY.
+
+~~~powershell
+uv run --locked career-discover --page https://example.org/careers --budget 3
+uv run --locked career-discover --langsearch --role "backend developer" --region India
 ~~~
 
 Leave LEVER_PAGES unset for single-request retrieval. Setting it enables
@@ -165,6 +203,7 @@ Defaults are software engineer and India. No free-form resume text goes to feeds
 
 ```powershell
 uv run --locked pytest -q
+uv run --locked --all-extras pytest -q
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```

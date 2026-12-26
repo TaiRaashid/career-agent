@@ -21,7 +21,7 @@ against the local index. No search provider receives the parsed profile.
 ## Contracts and lifecycle
 
 - The async JobSource protocol supports sample and employer board fetches. A Board
-  consists of a provider, validated slug and display name. Seeds in registry.py
+  consists of a provider, validated slug and display name. Seeds in boards.csv
   bootstrap the database. Runtime changes happen through catalog operations.
   QuerySource accepts a curated role and region. WebSearch returns suggestions.
 - Jobs have stable IDs derived from provider, board and external ID. Feed IDs use
@@ -50,6 +50,10 @@ against the local index. No search provider receives the parsed profile.
 
 | Source | API and behavior |
 | --- | --- |
+| [SmartRecruiters](https://developers.smartrecruiters.com/docs/endpoints) | Public company postings filtered to India. Fetch details for the first SMART_WINDOW listings (default 5, maximum 20). Keep postingUrl and applyUrl. This is a rolling window. |
+| [Jobicy](https://jobicy.com/jobs-rss-feed) | Public engineering feed, first 100, hourly cooldown. Credit Jobicy and send applications to the exact listing link. No commercial key. |
+| [Arbeitnow](https://www.arbeitnow.com/blog/job-board-api) | Public first page, hourly cooldown. Credit Arbeitnow and retain the supplied job link. Creation time does not establish publication. |
+| [We Work Remotely](https://weworkremotely.com/remote-job-rss-feed) | Programming RSS, up to 100 items, hourly cooldown. Parse XML with DTDs disabled. Preserve attributed links including query strings. |
 | [Greenhouse](https://developers.greenhouse.io/job-board.html) | Public job list with content and single-posting GET. Decode HTML. Preserve first_published and absolute_url. |
 | [Lever](https://github.com/lever/postings-api) | Global public postings in JSON and individual GET. Preserve hostedUrl and applyUrl. Creation time is not a publication date. |
 | [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Public board GET. Only isListed=true appears. Use publishedAt. Details filter the board. |
@@ -108,7 +112,7 @@ FTS5 searches title aliases, skill and role mentions in descriptions,
 locations and relevant early-career titles separately using bound queries.
 Each BM25 pass contributes up to CAREER_PASS_SIZE records. Stable IDs deduplicate
 the union. Exhaustive mode streams all visible jobs. A heap retains the top
-results, or up to 150 lexical finalists for optional semantic reranking. Senior
+results, or up to 150 MCP lexical finalists for optional semantic reranking. Senior
 titles are excluded for entry and internship searches. Intern searches require
 an internship title. Location labels distinguish positive country or city
 evidence, global listings and uncertain remote status. An explicitly different
@@ -179,3 +183,32 @@ uses India, and mandatory accuracy checks for any unmet prerequisite with a
 zero-year probe lacking qualifications, using a neutral title and no location
 filter. Each classification uses 25 labels. These curated regression cases
 cannot establish accuracy across the job market.
+
+
+## Phase 6 discovery and results
+
+Schema 6 adds a persistent verification queue and marks keyed by job ID.
+Seed inserts preserve disabled rows. The discovery CLI records file fingerprints,
+approved page origins and sanitized LangSearch provenance. It can check 0-100
+boards per run, default 10. The SQLite lease expires after 180 seconds and
+verification times out after 90 seconds. Empty or transient failures retry on
+later invocations after 15 minutes, doubling to one day. A 429 waits at least a
+day. HTTP 400, 401, 403 and 404 end the attempt. The queue stores counts, errors
+and next eligible times. No background requests occur. Only a clean nonempty
+public response registers a board. CLI page review ignores embedded job data.
+Legacy MCP upsert and page operations retain their explicit snapshot behavior.
+
+The Streamlit session holds one ranking keyed by profile, retrieval settings,
+database, source check times, enabled state, visible count and next expiry.
+Only saved/dismissed IDs and their state persist in SQLite. Cache memory scales
+with matching summaries. Fetch full descriptions for open details and the bounded
+semantic pool. Below the pool, lexical results remain accessible. Ties use posting
+IDs. Apply list, freshness, role, geographic, source, employer and score filters
+before the employer cap and page slice. Employers are grouped by case-folded
+display label. Uncapped group members remain available in nested pages.
+
+career-stats reports jobs and distinct employer labels per intersection. Recent
+relevance means a software title cue, confirmed India or worldwide eligibility
+and a posted_at within seven days. No resume enters analytics. Potential remote
+is an inference kept separate from confirmed remote and unknown geography.
+A remote flag alone never proves an applicant can work from India.

@@ -10,7 +10,7 @@ Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 JobId = Annotated[
     str,
     StringConstraints(
-        pattern=r"^(job-[0-9]{3}|(greenhouse|lever|ashby|remotive|himalayas|jooble|adzuna|career):[A-Za-z0-9_-]+:[A-Za-z0-9_-]+)$"
+        pattern=r"^(job-[0-9]{3}|(greenhouse|lever|ashby|smartrecruiters|jobicy|wwr|arbeitnow|remotive|himalayas|jooble|adzuna|career):[A-Za-z0-9_-]+:[A-Za-z0-9_-]+)$"
     ),
 ]
 Skills = Annotated[tuple[Text, ...], Field(min_length=1)]
@@ -28,6 +28,10 @@ class JobSummary(BaseModel, frozen=True):
         "lever",
         "greenhouse",
         "ashby",
+        "smartrecruiters",
+        "jobicy",
+        "wwr",
+        "arbeitnow",
         "remotive",
         "himalayas",
         "jooble",

@@ -47,7 +47,7 @@ def terms(values):
     )
 
 
-def retrieve(profile, exhaustive=False):
+def retrieve(profile, exhaustive=False, pass_size=None):
     roles = terms(profile.roles)
     skill_terms = terms(profile.skills)
     if not roles and not skill_terms:
@@ -67,7 +67,7 @@ def retrieve(profile, exhaustive=False):
         passes.append(
             ("title", ["intern", "internship", "junior", "graduate", "fresher", "associate"])
         )
-    budget = min(2000, max(1, int(os.getenv("CAREER_PASS_SIZE") or 200)))
+    budget = min(2000, max(1, int(pass_size or os.getenv("CAREER_PASS_SIZE") or 200)))
     seen = set()
     with storage.connect() as db:
         if exhaustive:
@@ -94,19 +94,25 @@ def retrieve(profile, exhaustive=False):
                     yield Job.model_validate_json(data)
 
 
-def evaluate(profile, job):
-    title = job.title.lower()
-    body = (job.description or "")[:30000]
-    low = body.lower()
+def eligibility(profile, job):
     status = location_status(job, profile.locations)
     if status == "outside preference":
         return None
+    if profile.level == "intern" and not re.search(r"\bintern(ship)?\b", job.title, re.I):
+        return None
+    if profile.level in ("intern", "entry") and re.search(SENIOR, job.title, re.I):
+        return None
+    return status
+
+
+def evaluate(profile, job, status=None):
+    status = status or eligibility(profile, job)
+    if not status:
+        return None
+    title = job.title.lower()
+    body = (job.description or "")[:30000]
+    low = body.lower()
     early = re.search(EARLY, title)
-    internship = re.search(r"\bintern(ship)?\b", title)
-    if profile.level == "intern" and not internship:
-        return None
-    if profile.level in ("intern", "entry") and re.search(SENIOR, title):
-        return None
     wanted = set(terms(profile.roles))
     if re.search(r"\b(swe|sde)\b", title):
         title += " software engineer developer"
@@ -183,6 +189,12 @@ def rank(profile: Profile, limit=10, use_semantic=False, exhaustive=False):
         candidates(),
         key=lambda m: (-m.score, m.job.job_id),
     )
+    mode = rerank(matches, profile, use_semantic)
+    matches.sort(key=lambda m: (-m.score, m.job.job_id))
+    return Results(matches=matches[:limit], evaluated=evaluated, ranking=mode)
+
+
+def rerank(matches, profile, use_semantic):
     mode = "lexical"
     if use_semantic:
         try:
@@ -202,5 +214,4 @@ def rank(profile: Profile, limit=10, use_semantic=False, exhaustive=False):
             for adjustment, m in zip(adjustments, matches, strict=True):
                 m.points["semantic_adjustment"] = adjustment
                 m.score += adjustment
-    matches.sort(key=lambda m: (-m.score, m.job.job_id))
-    return Results(matches=matches[:limit], evaluated=evaluated, ranking=mode)
+    return mode

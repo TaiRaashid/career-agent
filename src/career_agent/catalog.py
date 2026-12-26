@@ -134,7 +134,7 @@ def toggle(key, enable):
 class LangSearch:
     """Return only public URL candidates. No resume or profile parameter is accepted."""
 
-    async def links(self, role, region):
+    async def links(self, role, region, *, collect=False):
         from pydantic import TypeAdapter
 
         from .feeds import Region
@@ -159,6 +159,8 @@ class LangSearch:
         for hit in data["data"]["webPages"]["value"][:10]:
             if isinstance(hit, dict) and isinstance(hit.get("url"), str):
                 links.append(hit["url"])
+        if collect:
+            return links, query
         return await record_links(links, "langsearch", query)
 
 

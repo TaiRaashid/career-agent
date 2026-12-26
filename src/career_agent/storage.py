@@ -10,6 +10,10 @@ from .models import Job, SearchResults
 from .registry import FEEDS, SEEDS, Board
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY,state TEXT);
+CREATE TABLE IF NOT EXISTS queue(
+ key TEXT PRIMARY KEY COLLATE NOCASE, board TEXT, attempts INTEGER DEFAULT 0,
+ due REAL DEFAULT 0, error TEXT);
 CREATE TABLE IF NOT EXISTS sources(
  key TEXT PRIMARY KEY, provider TEXT, board TEXT, company TEXT, enabled INTEGER DEFAULT 1,
  checked TEXT, success TEXT, error TEXT, count INTEGER, next_request REAL DEFAULT 0);
@@ -49,7 +53,7 @@ def connect():
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA journal_mode=WAL")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 4:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 6:
             db.executescript(SCHEMA)
             for provider, boards in SEEDS.items():
                 for slug, name in boards.items():
@@ -62,7 +66,7 @@ def connect():
                 db.execute(
                     "INSERT OR IGNORE INTO sources(key,provider) VALUES(?,?)", (feed, feed)
                 )
-            db.execute("PRAGMA user_version=4")
+            db.execute("PRAGMA user_version=6")
             db.commit()
         with db:
             yield db
@@ -166,3 +170,38 @@ def search(
             jobs=[Job.model_validate_json(r[0]) for r in rows[:limit]],
             next_offset=offset + limit if len(rows) > limit else None,
         )
+
+
+def markers():
+    with connect() as db:
+        return dict(db.execute("SELECT id,state FROM marks"))
+
+
+def mark(job_id, state):
+    if state not in ("saved", "dismissed", None):
+        raise ValueError("Unsupported action")
+    with connect() as db:
+        if state:
+            db.execute("INSERT OR REPLACE INTO marks VALUES(?,?)", (job_id, state))
+        else:
+            db.execute("DELETE FROM marks WHERE id=?", (job_id,))
+
+
+def overview():
+    with connect() as db:
+        db.execute("BEGIN")
+        sources = [
+            dict(row)
+            for row in db.execute(
+                "SELECT key,enabled,checked,success,count,error FROM sources ORDER BY key"
+            )
+        ]
+        count = db.execute("SELECT count(*) FROM visible").fetchone()[0]
+        expiry = db.execute("SELECT min(expires) FROM active").fetchone()[0]
+        snapshot = (
+            os.getenv("CAREER_DB"),
+            count,
+            expiry,
+            tuple((s["key"], s["enabled"], s["checked"]) for s in sources),
+        )
+        return count, sources, snapshot
