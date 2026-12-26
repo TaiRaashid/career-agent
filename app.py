@@ -5,6 +5,7 @@ import streamlit as st
 from career_agent import storage
 from career_agent.matching import rank
 from career_agent.profile import parse, read_upload
+from career_agent.taxonomy import IMPLIED
 
 st.set_page_config(page_title="CareerAgent | Local matches", layout="wide")
 st.title("CareerAgent")
@@ -49,6 +50,50 @@ if submit:
             values(places),
             level,
         )
+        st.session_state["draft"] = profile
+        st.session_state["revision"] = st.session_state.get("revision", 0) + 1
+    except ValueError:
+        st.error("Check document format and preferences.")
+        st.stop()
+if "draft" in st.session_state:
+    profile = st.session_state.draft
+
+    def field(label, items):
+        return values(st.text_input(label, ", ".join(items)))
+
+    def status(label, current):
+        choices = [None, True, False]
+        return st.selectbox(
+            label,
+            choices,
+            index=choices.index(current),
+            format_func=lambda v: {None: "Unknown", True: "Yes", False: "No"}[v],
+        )
+
+    with (
+        st.expander("Review and correct evidence", expanded=True),
+        st.form(f"edit-{st.session_state.revision}"),
+    ):
+        updates = dict(
+            skills=field("Evidenced skills", profile.skills),
+            qualifications=field("Qualifications", profile.qualifications),
+            years=st.number_input(
+                "Years of experience (blank if unknown)", 0.0, 80.0, value=profile.years
+            ),
+            graduation_year=st.number_input(
+                "Graduation year", 1950, 2100, value=profile.graduation_year
+            ),
+            enrolled=status("Currently enrolled", profile.enrolled),
+            internship_available=status(
+                "Available for internship", profile.internship_available
+            ),
+        )
+        st.form_submit_button("Update ranking")
+    try:
+        updates["inferred_skills"] = sorted(
+            {IMPLIED[x] for x in updates["skills"] if x in IMPLIED} - set(updates["skills"])
+        )
+        profile = type(profile).model_validate({**profile.model_dump(), **updates})
         results = rank(profile, 10, semantic)
     except ValueError:
         st.error(
@@ -76,6 +121,8 @@ if submit:
             )
             if item.missing_requirements:
                 st.warning("Check eligibility: " + " / ".join(item.missing_requirements))
+            if item.preferred_qualifications:
+                st.text("Preferred (no penalty): " + " / ".join(item.preferred_qualifications))
             with st.expander("Score breakdown and other skills"):
                 st.json(item.points)
                 st.text(", ".join(item.other_skills_mentioned) or "None identified")

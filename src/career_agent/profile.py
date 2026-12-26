@@ -10,46 +10,10 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
 from .models import Text
+from .taxonomy import IMPLIED, PATTERNS
 
 Level = Literal["intern", "entry", "experienced", "any"]
-SKILLS = {
-    "Python": "python",
-    "Java": "java",
-    "JavaScript": "javascript|js",
-    "TypeScript": "typescript",
-    "Go": r"golang|Go programming|(?-i:Go)(?=,|$|/)",
-    "Rust": "rust",
-    "C++": r"c\+\+",
-    "SQL": "sql",
-    "PostgreSQL": "postgres(?:ql)?",
-    "MySQL": "mysql",
-    "SQLite": "sqlite",
-    "Redis": "redis",
-    "React": r"react(?:\.js)?",
-    "Node.js": r"node\.?js",
-    "FastAPI": "fastapi",
-    "Django": "django",
-    "Spring Boot": "spring boot",
-    "REST": "rest(?:ful)?(?: apis?)?",
-    "Git": "git",
-    "Docker": "docker",
-    "Kubernetes": "kubernetes|k8s",
-    "AWS": "aws|amazon web services",
-    "Linux": "linux",
-    "Pytest": "pytest",
-    "Kafka": "kafka",
-    "Pandas": "pandas",
-    "AI": "ai|artificial intelligence",
-    "LLM": "llms?|large language models?",
-    "Machine learning": "machine learning",
-    "MCP": "mcp|model context protocol",
-    "CI/CD": "ci/cd",
-    "Microservices": "microservices?",
-    "Flask": "flask",
-}
-PATTERNS = {
-    k: re.compile(r"(?<![\w+])(?:" + v + r")(?![\w+])", re.I) for k, v in SKILLS.items()
-}
+
 HEADINGS = {
     "experience": "experience",
     "work experience": "experience",
@@ -85,6 +49,9 @@ class Profile(BaseModel, extra="forbid"):
     locations: list[Text] = Field(default_factory=list, max_length=8)
     level: Level = "any"
     years: float | None = Field(default=None, ge=0, le=80)
+    enrolled: bool | None = None
+    internship_available: bool | None = None
+    inferred_skills: list[Text] = Field(default_factory=list)
     graduation_year: int | None = Field(default=None, ge=1950, le=2100)
     recommendations: list[str] = Field(default_factory=list)
 
@@ -160,6 +127,8 @@ def parse(text: str, roles=None, locations=None, level: Level = "any", years=Non
         edu,
         re.I,
     )
+    if not graduation:
+        graduation = re.search(r"\b(20\d\d)\s+(?:graduate|batch)\b", edu, re.I)
     years_match = re.search(
         r"\b(\d{1,2})\+? years? of (?:professional |software )?experience\b",
         "\n".join(
@@ -174,7 +143,24 @@ def parse(text: str, roles=None, locations=None, level: Level = "any", years=Non
         and set(found) & {"REST", "FastAPI", "Django", "Spring Boot"}
     ):
         suggestions.append("Consider backend development based on API/framework mentions.")
+
+    def flag(pattern, negative):
+        if re.search(negative, text, re.I):
+            return False
+        return True if re.search(pattern, text, re.I) else None
+
+    enrolled = flag(
+        r"\b(currently enrolled|currently pursuing|current student|enrolled in)\b",
+        r"\b(not (currently )?enrolled|no longer enrolled)\b",
+    )
+    available = flag(
+        r"\bavailable for (?:an? |full.time )*internship",
+        r"\b(?:unavailable|not available) for (?:an? |full.time )*internship",
+    )
     return Profile(
+        enrolled=enrolled,
+        internship_available=available,
+        inferred_skills=sorted({IMPLIED[k] for k in found if k in IMPLIED} - set(found)),
         skills=found,
         projects=fields["projects"][:30],
         experience=fields["experience"][:30],

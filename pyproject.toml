@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
+career-stats = "career_agent.stats:main"
 career-agent = "career_agent.server:main"
 career-ingest = "career_agent.ingest:main"
 

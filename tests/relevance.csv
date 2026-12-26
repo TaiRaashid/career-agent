@@ -1,0 +1,26 @@
+location,geo,title,description,mandatory,backend,frontend
+Bharuch,confirmed,Backend Developer,Python SQL. 2 years of experience preferred,0,3,0
+Vadodara,confirmed,Frontend Engineer,React CSS JavaScript. Python optional,0,0,3
+Surat,confirmed,Backend Engineer,Python REST SQL. Fresh graduates welcome,0,3,0
+Gandhinagar,confirmed,Frontend Developer,JavaScript React HTML,0,0,3
+Baroda,confirmed,Software Engineer,Python React JavaScript. 0-2 years of experience,0,2,2
+Ahmedabad,confirmed,Backend Developer,Python SQL. 4 years of experience required,1,0,0
+Rajkot,confirmed,Frontend Engineer,React JavaScript. 2 years of experience nice to have,0,0,3
+Bangalore,confirmed,Software Engineer,JavaScript React Python SQL. 3 years of experience optional,0,2,2
+Gurgaon,confirmed,Backend Engineer,Python REST SQL. Doctorate required,1,0,0
+Hyderabad,confirmed,Frontend Engineer,React CSS. PhD preferred,0,0,3
+Pune,confirmed,Backend Developer,Python SQL REST. Django preferred,0,3,0
+Noida,confirmed,Software Engineer,JavaScript Python SQL React. 5 years of experience mandatory,1,0,0
+Remote - APAC,potential,Backend Developer,Python REST,0,1,0
+Worldwide,world,Frontend Developer,React CSS JavaScript. 1-2 years preferred,0,0,3
+Unknown Valley,unknown,Backend Developer,SQL Python. Experience with Docker optional,0,1,0
+Remote - United States,out,Software Engineer,React JavaScript Python SQL,0,0,0
+Remote - UK,out,Frontend Developer,React CSS JavaScript,0,0,0
+Worldwide,out,Backend Engineer,Python SQL REST. Must be based in the United States,0,0,0
+"London / Bengaluru",confirmed,Backend Engineer,Python SQL REST. 1 to 3 years of experience required,1,0,0
+Goa,confirmed,Frontend Developer,JavaScript React. Must be enrolled,1,0,0
+Daman,confirmed,Backend Developer,Python REST SQL. No experience required,0,3,0
+Kerala,confirmed,Frontend Developer,React JavaScript CSS. Master's degree required,1,0,0
+Gurugram,confirmed,Backend Developer,Python REST SQL. 2 years of experience preferred,0,3,0
+Remote,potential,Software Engineer,JavaScript Python SQL React,0,1,1
+,unknown,Backend Engineer,Python SQL. B.Tech required,1,0,0

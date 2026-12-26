@@ -163,11 +163,14 @@ def process_resume(
 
 @mcp.tool
 def match_jobs(
-    profile: Profile, limit: Annotated[int, Field(ge=1, le=50)] = 10, use_semantic: bool = False
+    profile: Profile,
+    limit: Annotated[int, Field(ge=1, le=50)] = 10,
+    use_semantic: bool = False,
+    exhaustive: bool = False,
 ) -> Results:
     """Rank indexed jobs locally. Check gaps and geography before assuming eligibility."""
     try:
-        return rank(profile, limit, use_semantic)
+        return rank(profile, limit, use_semantic, exhaustive)
     except ValueError as exc:
         raise ToolError(str(exc)) from None
 

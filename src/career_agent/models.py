@@ -40,6 +40,8 @@ class JobSummary(BaseModel, frozen=True):
     retrieved_at: AwareDatetime = Field(default_factory=lambda: datetime.now(UTC))
     attribution: str | None = None
     updated_at: AwareDatetime | None = None
+    timezone_offsets: tuple[float, ...] = ()
+    remote: bool | None = None
     eligible_country: str | None = None
     expires_at: AwareDatetime | None = None
     posted_at: datetime | None = None

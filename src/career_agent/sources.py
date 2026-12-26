@@ -1,6 +1,7 @@
 """Async adapters for sample data and public, read-only job board APIs."""
 
 import asyncio
+import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import unescape
@@ -110,7 +111,21 @@ class PublicBoard:
     async def fetch(self, external_id: str | None = None) -> Batch:
         name = f"{self.config.provider}:{self.config.board}"
         try:
-            data = await request(self.client, self.url(external_id))
+            if self.config.provider == "lever" and not external_id and os.getenv("LEVER_PAGES"):
+                data = []
+                for _ in range(min(20, max(1, int(os.environ["LEVER_PAGES"])))):
+                    page = await request(
+                        self.client, self.url(None) + f"&skip={len(data)}&limit=100"
+                    )
+                    if not isinstance(page, list):
+                        raise ValueError
+                    data.extend(page)
+                    if len(page) < 100:
+                        break
+                else:
+                    return Batch([], [f"{name}: pagination budget exhausted"])
+            else:
+                data = await request(self.client, self.url(external_id))
         except httpx.HTTPStatusError as exc:
             return Batch([], [f"{name}: HTTP {exc.response.status_code}"])
         except httpx.RequestError as exc:
@@ -191,7 +206,10 @@ class Lever(PublicBoard):
         return self.job(
             row["id"],
             title=row["text"],
-            location=(row.get("categories") or {}).get("location") or None,
+            location=", ".join((row.get("categories") or {}).get("allLocations") or [])
+            or (row.get("categories") or {}).get("location")
+            or None,
+            remote={"remote": True, "on-site": False}.get(row.get("workplaceType")),
             description="\n".join(filter(None, parts)).strip() or None,
             source_url=row.get("hostedUrl"),
             application_url=row.get("applyUrl"),
@@ -208,7 +226,17 @@ class Ashby(PublicBoard):
         return self.job(
             row["id"],
             title=row["title"],
-            location=row.get("location") or None,
+            location=", ".join(
+                filter(
+                    None,
+                    [
+                        row.get("location"),
+                        *[x.get("location") for x in row.get("secondaryLocations") or []],
+                    ],
+                )
+            )
+            or None,
+            remote=row.get("isRemote"),
             description=row.get("descriptionPlain") or plain(row.get("descriptionHtml")),
             source_url=row.get("jobUrl"),
             application_url=row.get("applyUrl"),

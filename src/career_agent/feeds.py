@@ -56,6 +56,8 @@ def normalize(name, row):
         uid = row["guid"]
         fields = dict(
             company=row["companyName"],
+            remote=True,
+            timezone_offsets=row.get("timezoneRestrictions") or (),
             location=", ".join(row.get("locationRestrictions") or []) or None,
             source_url=uid,
             application_url=row["applicationLink"],
@@ -72,6 +74,7 @@ def normalize(name, row):
         if name == "remotive":
             fields = dict(
                 company=row["company_name"],
+                remote=True,
                 location=row.get("candidate_required_location") or None,
                 description=plain(row.get("description")),
                 source_url=row["url"],

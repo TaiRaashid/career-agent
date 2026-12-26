@@ -1,19 +1,19 @@
 """Bounded FTS retrieval and inspectable offline scoring."""
 
+import heapq
+import os
 import re
 
 from pydantic import BaseModel
 
 from . import semantic, storage
+from .geography import CONFIRMED, NAMES, POSSIBLE, WORLD, location_status
 from .models import Job, JobSummary
 from .profile import Profile, skills
+from .requirements import checks
 
-INDIA = (
-    r"india|bengaluru|bangalore|pune|chennai|gurgaon|gurugram|delhi|"
-    r"hyderabad|mumbai|noida|kolkata|kochi|ahmedabad|karnataka"
-)
 EARLY = (
-    r"\b(intern(?:ship)?|graduate|new grad|junior|associate|sde i|"
+    r"\b(intern(?:ship)?|freshers?|graduate|new grad|junior|associate|sde i|"
     r"engineer (?:i|1)|entry.level|early career)\b"
 )
 SENIOR = r"\b(staff|sr|senior|principal|lead|head|manager|director|architect|iii|iv)\b"
@@ -25,6 +25,7 @@ class Match(BaseModel):
     location_status: str
     matched_skills: list[str]
     other_skills_mentioned: list[str]
+    preferred_qualifications: list[str] = []
     missing_requirements: list[str]
     points: dict[str, int]
 
@@ -46,54 +47,51 @@ def terms(values):
     )
 
 
-def retrieve(profile):
-    """Only local SQLite sees skills, experience level or text preferences."""
-    groups = [terms(profile.roles), terms(profile.skills), terms(profile.locations)]
+def retrieve(profile, exhaustive=False):
+    roles = terms(profile.roles)
+    skill_terms = terms(profile.skills)
+    if not roles and not skill_terms:
+        raise ValueError("Provide a target role or recognized skill.")
+    if set(roles) & {"engineer", "developer", "software", "backend"}:
+        roles.extend(["sde", "developer", "engineer", "swe"])
+    places = terms(profile.locations)
+    if "india" in places:
+        places.extend(sorted(NAMES))
+    passes = [
+        ("title", roles),
+        ("description", skill_terms),
+        ("description", roles),
+        ("location", places),
+    ]
     if profile.level in ("entry", "intern"):
-        groups.append(["intern", "internship", "graduate", "junior", "associate", "sde"])
-    if not any(groups[:2]):
-        raise ValueError("Provide at least one target role or recognized skill.")
-    tokens = list(dict.fromkeys(t for group in groups for t in group))[:90]
-    query = " OR ".join(f'"{t}"' for t in tokens)
-    with storage.connect() as db:
-        rows = db.execute(
-            """SELECT v.data FROM terms JOIN visible v ON v.rid=terms.rowid
-            WHERE terms MATCH ? ORDER BY bm25(terms,8,0,3,1),v.id LIMIT 500""",
-            (query,),
+        passes.append(
+            ("title", ["intern", "internship", "junior", "graduate", "fresher", "associate"])
         )
-        return [Job.model_validate_json(r[0]) for r in rows]
-
-
-def location_status(job, preferences):
-    place = (job.location or "").casefold()
-    if not preferences:
-        return "unspecified"
-    requested = {p.casefold() for p in preferences}
-    if "india" in requested and re.search(r"\b(?:us|usa|uk|europe|canada|emea) only\b", place):
-        return "outside preference"
-    if "india" in requested and re.search(
-        r"\b(?:excluding india|except india|must (?:reside|be (?:located|based)) in "
-        r"(?:the )?(?:united states|u\.s\.|usa|uk|canada|europe))\b",
-        job.description or "",
-        re.I,
-    ):
-        return "outside preference"
-    if job.eligible_country and job.eligible_country.casefold() in requested:
-        return "provider country match"
-    if "india" in requested and re.search(r"\b(" + INDIA + r")\b", place):
-        return "India location"
-    if any(
-        re.search(r"\b" + re.escape(p) + r"\b", place)
-        for p in requested - {"remote", "worldwide", "india"}
-    ):
-        return "location match"
-    if re.search(r"\b(worldwide|global|anywhere)\b", place):
-        return "worldwide listing"
-    if requested == {"remote"} and "remote" in place:
-        return "unconfirmed"
-    if not place or place in ("remote", "remote, apac", "apac", "asia", "remote - apac"):
-        return "unconfirmed"
-    return "outside preference"
+    budget = min(2000, max(1, int(os.getenv("CAREER_PASS_SIZE") or 200)))
+    seen = set()
+    with storage.connect() as db:
+        if exhaustive:
+            for row in db.execute("SELECT data FROM visible ORDER BY id"):
+                yield Job.model_validate_json(row[0])
+            return
+        for column, words in passes:
+            if not words:
+                continue
+            query = (
+                column
+                + ": ("
+                + " OR ".join('"' + x + '"' for x in sorted(set(words))[:180])
+                + ")"
+            )
+            rows = db.execute(
+                """SELECT v.id,v.data FROM terms JOIN visible v ON v.rid=terms.rowid
+                WHERE terms MATCH ? ORDER BY bm25(terms),v.id LIMIT ?""",
+                (query, budget),
+            )
+            for key, data in rows:
+                if key not in seen:
+                    seen.add(key)
+                    yield Job.model_validate_json(data)
 
 
 def evaluate(profile, job):
@@ -110,6 +108,8 @@ def evaluate(profile, job):
     if profile.level in ("intern", "entry") and re.search(SENIOR, title):
         return None
     wanted = set(terms(profile.roles))
+    if re.search(r"\b(swe|sde)\b", title):
+        title += " software engineer developer"
     overlap = wanted.intersection(terms([title]))
     if "backend" in wanted and re.search(
         r"\b(back.end|backend|sde)\b", title + " " + low[:1200]
@@ -117,6 +117,10 @@ def evaluate(profile, job):
         overlap.add("backend")
     if "software" in wanted and re.search(r"\bsde\b", title):
         overlap.update(wanted.intersection({"software", "engineer"}))
+    if "developer" in wanted and "engineer" in title:
+        overlap.add("developer")
+    if "engineer" in wanted and "developer" in title:
+        overlap.add("engineer")
     if wanted and not overlap:
         return None
     role_score = max(
@@ -139,67 +143,19 @@ def evaluate(profile, job):
     matched = sorted(s for s in mentioned if s.lower() in have)
     if not wanted and not matched:
         return None
-    gaps = []
-    years = re.search(
-        r"\b(\d{1,2})(?:\s*[-\u2013]\s*\d+)?\+?\s+years? "
-        r"(?:(?:of )?(?:\w+ ){0,3}experience|in (?:software|backend|development))",
-        low,
-    )
-    if years and int(years[1]) > (profile.years or 0):
-        gaps.append(f"{years[1]}+ years mentioned; experience not established")
-    if re.search(r"\b(?:must be |currently )enrolled\b", low):
-        gaps.append("Verify current enrollment")
-    education = "\n".join(
-        s
-        for s in profile.qualifications
-        if not re.search(r"\b(no|not|without|pursuing|expected|planning)\b", s, re.I)
-    ).lower()
-    for degree, pattern in (
-        ("Doctorate", r"ph\.?d\.?|doctorate"),
-        ("Master's", r"master'?s|m\.?tech|m\.?sc"),
-        ("Bachelor's", r"bachelor'?s|b[. ]?tech|b\.?sc"),
-    ):
-        if re.search(r"\b(?:" + pattern + r")\b", education):
-            continue
-        if re.search(
-            r"(?:required|must have|requires?)\W+(?:an? )?(?:"
-            + pattern
-            + r")\b|(?:"
-            + pattern
-            + r")(?: degree)? (?:is )?required",
-            low,
-        ):
-            gaps.append(degree + " requirement not established")
-    grad = re.search(
-        r"(?:graduating in|graduation[: ]+|class of |graduates? of )\s*"
-        r"(20\d\d)(?: (?:or|and) (20\d\d))?",
-        low,
-    ) or re.search(r"(20\d\d) (?:and|or) (20\d\d) graduate", low)
-    if grad:
-        cohorts = [year for year in grad.groups() if year]
-        if str(profile.graduation_year) not in cohorts:
-            gaps.append(f"Graduation in {' or '.join(cohorts)} not established")
     missing = sorted(mentioned - set(matched))
-    for skill in missing:
-        if re.search(
-            r"\b(?:must know|requires?|required skills?)[: ]+"
-            + re.escape(skill.lower())
-            + r"(?!\w)|(?<!\w)"
-            + re.escape(skill.lower())
-            + r" (?:is )?(?:required|mandatory|a must)\b",
-            low,
-        ):
-            gaps.append(skill + " required but not evidenced")
+    gaps, preferred = checks(profile, body, missing)
     points = {
         "role": round(30 * role_score),
         "skills": round(35 * len(matched) / max(3, len(mentioned))),
-        "location": 20 if status not in ("unconfirmed", "unspecified") else 0,
+        "location": 20 if status in (CONFIRMED, WORLD) else 5 if status == POSSIBLE else 0,
         "level": 15
         if (early and profile.level in ("entry", "intern"))
         or (profile.level == "experienced" and not early)
         else 0,
     }
-    points["unverified"] = -min(sum(points.values()), 50, 20 * len(gaps))
+    penalty = sum(10 if "experience unknown" in gap else 20 for gap in gaps)
+    points["unverified"] = -min(sum(points.values()), 50, penalty)
     return Match(
         job=job,
         score=max(0, sum(points.values())),
@@ -207,13 +163,26 @@ def evaluate(profile, job):
         matched_skills=matched,
         other_skills_mentioned=missing,
         missing_requirements=gaps,
+        preferred_qualifications=preferred,
         points=points,
     )
 
 
-def rank(profile: Profile, limit=10, use_semantic=False):
-    jobs = retrieve(profile)
-    matches = [m for j in jobs if (m := evaluate(profile, j))]
+def rank(profile: Profile, limit=10, use_semantic=False, exhaustive=False):
+    evaluated = 0
+
+    def candidates():
+        nonlocal evaluated
+        for job in retrieve(profile, exhaustive):
+            evaluated += 1
+            if match := evaluate(profile, job):
+                yield match
+
+    matches = heapq.nsmallest(
+        max(limit, 150 if use_semantic else limit),
+        candidates(),
+        key=lambda m: (-m.score, m.job.job_id),
+    )
     mode = "lexical"
     if use_semantic:
         try:
@@ -234,4 +203,4 @@ def rank(profile: Profile, limit=10, use_semantic=False):
                 m.points["semantic_adjustment"] = adjustment
                 m.score += adjustment
     matches.sort(key=lambda m: (-m.score, m.job.job_id))
-    return Results(matches=matches[:limit], evaluated=len(jobs), ranking=mode)
+    return Results(matches=matches[:limit], evaluated=evaluated, ranking=mode)

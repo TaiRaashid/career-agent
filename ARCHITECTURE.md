@@ -96,7 +96,7 @@ slug with a fixed provider API origin. Automatically discovered boards use their
 slug as the registry label until the operator supplies a display name via upsert.
 The endpoint must return valid public listings before a new board is saved.
 
-## Phase 4 retrieval and score
+## Phase 5 retrieval and score
 
 The parser extracts explicit labeled sections and dictionary skill mentions.
 Each evidence section keeps up to 30 lines with 200 characters per line.
@@ -104,9 +104,11 @@ Preference headings and explicit overrides are separate from recommendations.
 Missing years and graduation years remain unknown. The heuristics do not prove
 proficiency, graduation, visa eligibility or employment history.
 
-The matcher generates a private FTS5 query from normalized role, skill, level and
-location tokens. It quotes terms and uses a bound parameter. BM25 gives title
-and location more weight. Up to 500 visible candidates go to scoring. Senior
+FTS5 searches title aliases, skill and role mentions in descriptions,
+locations and relevant early-career titles separately using bound queries.
+Each BM25 pass contributes up to CAREER_PASS_SIZE records. Stable IDs deduplicate
+the union. Exhaustive mode streams all visible jobs. A heap retains the top
+results, or up to 150 lexical finalists for optional semantic reranking. Senior
 titles are excluded for entry and internship searches. Intern searches require
 an internship title. Location labels distinguish positive country or city
 evidence, global listings and uncertain remote status. An explicitly different
@@ -116,7 +118,11 @@ location is filtered. Text matching cannot guarantee availability or residency.
 - Skills earn up to 35 points, the matched count divided by the larger of three
   or the number of recognized skills in the posting.
 - A positive location match earns 20 and a matching level earns 15.
-- Each recognized but unestablished prerequisite costs 20, capped at 50.
+  Potential remote ("unconfirmed") earns 5 and unknown earns 0.
+- Each missing mandatory item costs 20, or 10 for unknown experience.
+  Total deductions are capped at 50 and cannot exceed earned points.
+  Preferred clauses incur no mandatory deduction. Skill coverage still
+  considers recognized mentions. Inferred skills never establish qualifications.
   A separate list of other skill mentions avoids representing every mention
   as mandatory. Output is floored at zero. Ties use the stable ID.
 
@@ -145,3 +151,31 @@ and standard UTC offsets locally. Empty restrictions are unrestricted. A page
 budget, job cap and cursor loop detection bound the walk. Partial failures retain
 the good records and the prior snapshot. The provider's pubDate becomes
 updated_at, not posted_at. Job timestamps, links and attribution survive storage.
+
+
+## Geographic evidence and evaluation
+
+geography.py maps Indian states and union territories, selected cities and
+aliases offline. Structured offsets and country restrictions take precedence.
+Foreign-market names and requirement phrases are curated heuristics. Unrecognized
+places stay unknown. Review ambiguous place names and complex eligibility clauses.
+requirements.py handles clause and section cues, degree variants, lower bounds
+of experience ranges and explicit student evidence. taxonomy.py owns skill aliases.
+
+Schema 4 adds twelve boards using insert-or-ignore. career-stats counts stored
+rows, active rows and deduplicated visible jobs separately. Breakdowns use visible
+jobs. India remote includes worldwide listings. Potential remote is separate.
+Internship and entry counts use title cues and exclude interns from entry.
+The experience bucket includes explicit fresh graduates and minima through two
+years with no stated upper bound above two. Date windows use posted_at only.
+Employer and location leaders use source labels.
+
+scripts/evaluate.py reads the pinned Phase 4 profile and matcher from Git
+(7523aab) and uses a temporary database. tests/relevance.csv has 25 synthetic
+postings graded 0 (irrelevant) through 3 (strong) for each of two profiles.
+Precision and recall use positive grades, precision divides by ten, and NDCG
+uses exponential gain. Average each metric across profiles. Geographic accuracy
+uses India, and mandatory accuracy checks for any unmet prerequisite with a
+zero-year probe lacking qualifications, using a neutral title and no location
+filter. Each classification uses 25 labels. These curated regression cases
+cannot establish accuracy across the job market.

@@ -41,3 +41,16 @@ SEEDS["greenhouse"].update(
 )
 SEEDS["lever"].update(hevodata="Hevo Data", Wayground="Wayground", weekdayworks="Weekday")
 SEEDS["ashby"].update(aiprise="AiPrise", atlan="Atlan", sarvam="Sarvam")
+
+SEEDS["greenhouse"].update(
+    databricks="Databricks",
+    rubrik="Rubrik",
+    twilio="Twilio",
+    coinbase="Coinbase",
+    mongodb="MongoDB",
+    elastic="Elastic",
+    okta="Okta",
+    newrelic="New Relic",
+)
+SEEDS["lever"].update(jumpcloud="JumpCloud", bazaarvoice="Bazaarvoice", paytm="Paytm")
+SEEDS["ashby"]["zapier"] = "Zapier"

@@ -49,7 +49,7 @@ def connect():
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA journal_mode=WAL")
-        if db.execute("PRAGMA user_version").fetchone()[0] < 3:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 4:
             db.executescript(SCHEMA)
             for provider, boards in SEEDS.items():
                 for slug, name in boards.items():
@@ -62,7 +62,7 @@ def connect():
                 db.execute(
                     "INSERT OR IGNORE INTO sources(key,provider) VALUES(?,?)", (feed, feed)
                 )
-            db.execute("PRAGMA user_version=3")
+            db.execute("PRAGMA user_version=4")
             db.commit()
         with db:
             yield db

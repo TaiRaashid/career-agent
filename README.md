@@ -1,4 +1,4 @@
-# CareerAgent | Phase 4
+# CareerAgent | Phase 5
 
 CareerAgent indexes public postings and ranks jobs against a resume locally.
 No API key, paid service or hosted language model is required. Nothing applies
@@ -28,6 +28,47 @@ Inspect saved jobs with `uv run --locked python scripts/index_smoke.py`.
 Start the server directly with `uv run --locked career-agent`. It waits for MCP
 messages on stdio. Use Ctrl+C to stop it. No API keys are required for public
 boards, Himalayas or Remotive.
+
+## Matching quality and coverage
+
+Review the parsed profile in Streamlit and choose **Update ranking** after
+editing skills, qualifications, experience, enrollment, graduation year or
+internship availability. Blank experience means unknown. Enter 0 for none.
+Only evidenced skills count directly. Check employer restrictions before applying.
+
+Run these offline checks from a checkout with Phase 4 history.
+
+~~~powershell
+uv run --locked career-stats
+uv run --locked python scripts/evaluate.py
+uv run --locked python scripts/evaluate.py --index
+~~~
+
+The first command summarizes the local index. The second uses synthetic data.
+The last compares bounded and exhaustive lexical results for two profiles on
+saved jobs. Set CAREER_PASS_SIZE to change each pass (default 200, range 1-2000).
+MCP match_jobs accepts exhaustive=true for a full scan.
+See [architecture and measurement details](ARCHITECTURE.md).
+
+### Add public boards
+
+Use a UTF-8 CSV with header company,provider,board or a JSON array of objects
+with those fields. GitLab,greenhouse,gitlab is an example row. Use greenhouse,
+lever or ashby and a board identifier. Maximum 100 rows and 500,000 bytes.
+Verify the employer name independently. The importer checks public endpoints,
+skips existing keys including disabled boards, and registers verified additions.
+Run ingestion separately to refresh the index.
+
+~~~powershell
+uv run --locked career-ingest --import-boards ./boards.csv
+$env:LEVER_PAGES = "10"
+uv run --locked career-ingest
+~~~
+
+Leave LEVER_PAGES unset for single-request retrieval. Setting it enables
+[Lever skip/limit pagination](https://github.com/lever/postings-api) in batches
+of 100 with a 1-20 page budget. A full last page at the limit reports an
+incomplete fetch and protects the previous snapshot.
 
 ## Inspector
 
