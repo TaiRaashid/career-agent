@@ -1,0 +1,101 @@
+"""Local planning only. Neither job bodies nor profiles enter the model."""
+
+import asyncio
+from threading import Lock
+from typing import Literal
+
+import httpx
+from langchain_ollama import ChatOllama
+from langsmith import tracing_context
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_GATE = Lock()
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="CAREER_AGENT_")
+    model: str = Field("qwen3.5:2b", pattern=r"^[\w./:-]+$")
+    endpoint: str = Field(
+        "http://127.0.0.1:11434", pattern=r"^http://(localhost|127\.0\.0\.1):\d{1,5}$"
+    )
+    temperature: float = Field(0.1, ge=0, le=1)
+    method: Literal["schema", "native"] = "schema"
+    context: int = Field(4096, ge=512, le=8192)
+    output: int = Field(96, ge=16, le=512)
+    timeout: float = Field(35, gt=0)
+    models: int = Field(5, ge=0, le=10)
+    tools: int = Field(8, ge=1, le=20)
+    refinements: int = Field(2, ge=0, le=5)
+    seconds: float = Field(120, gt=0)
+    history: str = "agent-history.sqlite3"
+
+
+class Action(BaseModel, extra="forbid"):
+    """Choose a retrieval method and a short job query."""
+
+    tool: Literal["search_jobs", "match_jobs"]
+    query: str = Field(min_length=1, max_length=60, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9 +.#-]*$")
+
+
+class Planner:
+    def __init__(self, config: Settings):
+        self.config = config
+        self.llm = ChatOllama(
+            model=config.model,
+            base_url=config.endpoint,
+            reasoning=False,
+            temperature=config.temperature,
+            num_ctx=config.context,
+            num_predict=config.output,
+            client_kwargs={
+                "timeout": config.timeout,
+                "trust_env": False,
+                "follow_redirects": False,
+            },
+        )
+
+    async def healthy(self):
+        try:
+            async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+                r = await client.get(self.config.endpoint + "/api/tags")
+                r.raise_for_status()
+                return any(
+                    m["name"] == self.config.model
+                    and "cloud" not in m["name"].lower()
+                    and not m.get("remote_host")
+                    for m in r.json()["models"]
+                )
+        except (httpx.HTTPError, KeyError, ValueError, TypeError):
+            return False
+
+    async def choose(self, goal, previous, count, native=None):
+        if native is None:
+            native = self.config.method == "native"
+        prompt = (
+            "Choose one Action. If goal says resume or profile, use match_jobs "
+            "with query software engineer. For explicit keywords use search_jobs. "
+            "Example: Rank my resume -> match_jobs, software engineer. "
+            "Query is 1-3 English job keywords, "
+            "no location. Broaden after poor coverage. Never repeat. "
+            f"Goal: {goal[:600]}\nPrior actions: {previous}. Eligible count: {count}."
+        )
+        async with asyncio.timeout(self.config.timeout):
+            while not _GATE.acquire(blocking=False):
+                await asyncio.sleep(0.1)
+            try:
+                with tracing_context(enabled=False):
+                    if native:
+                        raw = await self.llm.bind_tools([Action]).ainvoke(prompt)
+                        if len(raw.tool_calls) != 1 or raw.tool_calls[0]["name"] != "Action":
+                            raise ValueError("Expected one native Action")
+                        action = Action.model_validate(raw.tool_calls[0]["args"])
+                    else:
+                        out = await self.llm.with_structured_output(
+                            Action, method="json_schema", include_raw=True
+                        ).ainvoke(prompt)
+                        raw = out["raw"]
+                        action = Action.model_validate(out["parsed"])
+                    return action, (raw.usage_metadata or {}).get("total_tokens")
+            finally:
+                _GATE.release()

@@ -1,5 +1,14 @@
 # CareerAgent development guide
 
+Read [PHASE7.md](PHASE7.md) for Agent Mode. Keep agent imports optional.
+Maintain the five-tool allowlist in agent_tools.py, require indexed mode,
+and validate discovered schemas before invoking a tool. Keep job text,
+profile facts and resumes out of prompts. Keep checkpoints count-only
+with redacted arguments. Never auto-resume, ingest or apply from the graph.
+Use synthetic inputs and temporary indexes in CI. Run
+`uv run --locked --extra agent python scripts/evaluate_agent.py` offline.
+Live model benchmarks require explicit opt-in.
+
 CareerAgent is a personal MCP job index. Preserve Python 3.12, uv, standalone
 FastMCP and Pydantic v2. Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing
 provider contracts or permissions. Keep the eight current tool names compatible.

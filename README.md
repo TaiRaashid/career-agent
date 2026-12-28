@@ -1,4 +1,21 @@
-# CareerAgent | Phase 6
+# CareerAgent | Phase 7
+
+## Optional local agent
+
+Use **Agent Mode** in the sidebar for bounded, read-only searches with Ollama.
+The original Matching mode works independently. No automatic model downloads.
+
+```powershell
+uv sync --locked --extra agent --extra ui
+Invoke-RestMethod http://127.0.0.1:11434/api/tags
+uv run --locked --extra agent --extra ui streamlit run app.py
+```
+
+Select Synthetic demo and try "Find software engineer jobs in India".
+For a reviewed profile, first use Matching and update the evidence, then
+switch modes. Agent Mode uses India and worldwide location evidence only.
+Always check dates, eligibility and employer links before applying.
+See [Phase 7](PHASE7.md) for permissions, evaluation and troubleshooting.
 
 CareerAgent indexes public postings and ranks jobs against a resume locally.
 No API key, paid service or hosted language model is required. Nothing applies

@@ -174,12 +174,13 @@ def evaluate(profile, job, status=None):
     )
 
 
-def rank(profile: Profile, limit=10, use_semantic=False, exhaustive=False):
+def rank(profile: Profile, limit=10, use_semantic=False, exhaustive=False, job_ids=None):
     evaluated = 0
 
     def candidates():
         nonlocal evaluated
-        for job in retrieve(profile, exhaustive):
+        pool = storage.selected(job_ids) if job_ids else retrieve(profile, exhaustive)
+        for job in pool:
             evaluated += 1
             if match := evaluate(profile, job):
                 yield match

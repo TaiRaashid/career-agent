@@ -55,3 +55,7 @@ build/
 .streamlit/secrets.toml
 *.docm
 *.odt
+*.gguf
+*.safetensors
+.ollama/
+models/

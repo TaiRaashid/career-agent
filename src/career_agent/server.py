@@ -167,10 +167,13 @@ def match_jobs(
     limit: Annotated[int, Field(ge=1, le=50)] = 10,
     use_semantic: bool = False,
     exhaustive: bool = False,
+    job_ids: Annotated[list[JobId], Field(min_length=1, max_length=100)] | None = None,
 ) -> Results:
-    """Rank indexed jobs locally. Check gaps and geography before assuming eligibility."""
+    """Rank indexed jobs or a selected search page. Check gaps and geography."""
     try:
-        return rank(profile, limit, use_semantic, exhaustive)
+        if job_ids and exhaustive:
+            raise ValueError("Choose IDs or exhaustive retrieval.")
+        return rank(profile, limit, use_semantic, exhaustive, job_ids)
     except ValueError as exc:
         raise ToolError(str(exc)) from None
 

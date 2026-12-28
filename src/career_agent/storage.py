@@ -139,6 +139,16 @@ def totals(db):
     return {"indexed": unique, "duplicates": n - unique, "records": n}
 
 
+def selected(job_ids):
+    """Resolve an indexed page in one read, dropping expired or disabled jobs."""
+    with connect() as db:
+        placeholders = ",".join("?" for _ in job_ids)
+        for row in db.execute(
+            f"SELECT data FROM visible WHERE id IN ({placeholders})", job_ids
+        ):
+            yield Job.model_validate_json(row[0])
+
+
 def detail(job_id):
     with connect() as db:
         row = db.execute("SELECT data FROM active WHERE id=?", (job_id,)).fetchone()

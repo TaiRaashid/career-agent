@@ -1,5 +1,46 @@
 # Discovery and indexing
 
+## Phase 7 control flow
+
+```mermaid
+flowchart TD
+    UI[Streamlit Agent Mode] --> G[Receive goal]
+    G -->|reviewed profile| V[Validate candidate]
+    G -->|authorized text| T[Select tool]
+    V --> I[Interpret intent]
+    I -->|coverage| T
+    S[Strategy via local ChatOllama] --> T
+    T --> A[Validate arguments and budget]
+    A --> M[Execute MCP via stdio]
+    M <--> F[FastMCP and SQLite index]
+    M --> O[Observe typed results]
+    O -->|profile| V
+    O -->|source status| S
+    O -->|search page| T
+    O -->|matches or empty page| C[Evaluate coverage]
+    C -->|sparse| R[Refine] --> S
+    C -->|top detail or deterministic recovery| T
+    C --> D[Rank stored evidence]
+    O -->|detail| D
+    D --> E[Finish]
+    V -->|conflict| E
+    A -->|denied| E
+```
+
+Each run compiles an isolated StateGraph. Conditional edges use the returned
+route. The model sees the goal, earlier actions and eligible count. It can
+choose a keyword page or broad profile matching. Python owns the actual
+arguments, IDs, profile, score, geographic checks, deduplication and limits.
+The client discovers eight schemas and retains five. All indexed operations
+share one FastMCP subprocess per run. Optional match_jobs.job_ids restricts
+ranking to 1–100 visible IDs from search, mutually exclusive with exhaustive.
+The original call signature remains usable. The same scorer handles both paths.
+
+Private state stays in memory. Every node appends a redacted progress
+checkpoint to a separate local SQLite file. The UI worker publishes events
+through a queue. Cancellation interrupts its asyncio task and exits the MCP
+context. See [PHASE7.md](PHASE7.md) for budgets and failure behavior.
+
 ## Data flow
 
 ```text

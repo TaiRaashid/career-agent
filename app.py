@@ -16,6 +16,14 @@ st.caption(f"{count:,} indexed openings  /  Local matching  /  No resume saved")
 if not count:
     st.info("Populate your local index with uv run --locked career-ingest before matching.")
 
+if st.sidebar.radio("Mode", ["Matching", "Agent Mode"]) == "Agent Mode":
+    try:
+        from career_agent.agent_ui import render
+    except ImportError:
+        st.error("Install Agent Mode with uv sync --locked --extra ui --extra agent")
+    else:
+        render()
+    st.stop()
 
 with st.expander("Index coverage and refresh history"):
     successful = [s for s in sources if s["enabled"] and s["success"]]
@@ -161,6 +169,7 @@ if "draft" in st.session_state:
             {IMPLIED[x] for x in updates["skills"] if x in IMPLIED} - set(updates["skills"])
         )
         profile = type(profile).model_validate({**profile.model_dump(), **updates})
+        st.session_state["reviewed"] = profile
         results = browse.cached(
             st.session_state, profile, revision, exhaustive, pass_size, pool if semantic else 0
         )
