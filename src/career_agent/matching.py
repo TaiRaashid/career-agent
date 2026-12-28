@@ -20,6 +20,7 @@ SENIOR = r"\b(staff|sr|senior|principal|lead|head|manager|director|architect|iii
 
 
 class Match(BaseModel):
+    student_evidence: bool = False
     job: JobSummary
     score: int
     location_status: str
@@ -163,6 +164,14 @@ def evaluate(profile, job, status=None):
     penalty = sum(10 if "experience unknown" in gap else 20 for gap in gaps)
     points["unverified"] = -min(sum(points.values()), 50, penalty)
     return Match(
+        student_evidence=bool(
+            re.search(
+                r"\b(?:open to students|students (?:are )?welcome|currently enrolled|"
+                r"accepting students|students eligible)\b",
+                low,
+            )
+            and not re.search(r"no students|not (?:open to|accepting) students", low)
+        ),
         job=job,
         score=max(0, sum(points.values())),
         location_status=status,

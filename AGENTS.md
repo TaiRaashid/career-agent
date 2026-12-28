@@ -1,5 +1,11 @@
 # CareerAgent development guide
 
+For Phase 7.1 read PHASE71.md. Keep hard filters independent of generated
+search phrases. Preserve legacy search order unless alternatives are supplied.
+Never use holdout.py to tune prompts. Report fault injections separately.
+Run `uv run --locked --extra agent python -m career_agent.comparison` from a
+checkout with Phase 7 history to compare scripted strategies.
+
 Read [PHASE7.md](PHASE7.md) for Agent Mode. Keep agent imports optional.
 Maintain the five-tool allowlist in agent_tools.py, require indexed mode,
 and validate discovered schemas before invoking a tool. Keep job text,

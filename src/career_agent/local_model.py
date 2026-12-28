@@ -20,7 +20,10 @@ class Settings(BaseSettings):
         "http://127.0.0.1:11434", pattern=r"^http://(localhost|127\.0\.0\.1):\d{1,5}$"
     )
     temperature: float = Field(0.1, ge=0, le=1)
-    method: Literal["schema", "native"] = "schema"
+    method: Literal["schema", "native", "hybrid"] = "schema"
+    candidates: int = Field(120, ge=1, le=500)
+    deterministic: bool = False
+    page_size: int = Field(50, ge=1, le=50)
     context: int = Field(4096, ge=512, le=8192)
     output: int = Field(96, ge=16, le=512)
     timeout: float = Field(35, gt=0)
@@ -73,13 +76,20 @@ class Planner:
         if native is None:
             native = self.config.method == "native"
         prompt = (
-            "Choose one Action. If goal says resume or profile, use match_jobs "
-            "with query software engineer. For explicit keywords use search_jobs. "
-            "Example: Rank my resume -> match_jobs, software engineer. "
-            "Query is 1-3 English job keywords, "
-            "no location. Broaden after poor coverage. Never repeat. "
-            f"Goal: {goal[:600]}\nPrior actions: {previous}. Eligible count: {count}."
+            "Choose one action. For a specific goal use search_jobs with ONE exact "
+            "role or technology from the goal. For general resume ranking or exhausted "
+            "search use match_jobs with query software engineer. No locations. "
+            "After a miss choose a different alias or skill. "
+            f"Goal: {goal[:600]}\nFeedback: {str(previous)[:900]}. Eligible: {count}."
         )
+        if isinstance(previous, dict) and previous.get("previous"):
+            prompt = (
+                f"Goal: {goal[:600]}\nEvidence: {str(previous)[:950]}\n"
+                f"Only {count} eligible so far. Choose a DIFFERENT strategy. "
+                "If keyword pages already covered the goal, choose match_jobs "
+                "to rank the profile (query: software engineer). Otherwise use "
+                "search_jobs with a new, broader job synonym. Never repeat a query."
+            )
         async with asyncio.timeout(self.config.timeout):
             while not _GATE.acquire(blocking=False):
                 await asyncio.sleep(0.1)

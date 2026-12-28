@@ -155,6 +155,32 @@ def detail(job_id):
         return Job.model_validate_json(row[0]) if row else None
 
 
+def planned(terms, limit, offset):
+    """Interleave independently ranked FTS pages. Never evaluate user FTS syntax."""
+    from itertools import zip_longest
+
+    pools = []
+    with connect() as db:
+        for term in dict.fromkeys(terms):
+            phrase = '"' + term.replace('"', '""') + '"'
+            pools.append(
+                db.execute(
+                    """SELECT v.id FROM terms JOIN visible v ON v.rid=terms.rowid
+                WHERE terms MATCH ? ORDER BY bm25(terms,6,1,1,1),v.id LIMIT ?""",
+                    (phrase, offset + limit + 1),
+                ).fetchall()
+            )
+    ids = list(dict.fromkeys(row[0] for group in zip_longest(*pools) for row in group if row))
+    page = ids[offset : offset + limit]
+    by_id = {j.job_id: j for j in selected(page)} if page else {}
+    return SearchResults(
+        jobs=[by_id[i] for i in page if i in by_id],
+        next_offset=offset + limit
+        if len(ids) > offset + limit and offset + limit <= 500
+        else None,
+    )
+
+
 def search(
     query=None, location=None, title=None, keywords=None, company=None, limit=25, offset=0
 ):

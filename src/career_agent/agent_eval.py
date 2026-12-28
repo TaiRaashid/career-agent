@@ -128,6 +128,8 @@ async def evaluate(live=False):
                     calls=s.calls,
                     claims=claims,
                     fallback=s.fallback,
+                    reasons=s.reasons,
+                    passes=s.passes,
                     valid=s.valid_actions,
                     invalid=sum(
                         e["node"] == "validate_arguments" and not e["success"]

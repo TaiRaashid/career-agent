@@ -1,5 +1,8 @@
 # Phase 7 | Local agent
 
+This document records the original Phase 7 baseline. For current filters,
+page budgets, hybrid planning and comparisons see [Phase 7.1](PHASE71.md).
+
 ## Windows setup
 
 From the repository root in PowerShell, with uv and Ollama installed, run

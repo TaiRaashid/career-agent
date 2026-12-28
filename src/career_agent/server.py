@@ -31,6 +31,7 @@ async def search_jobs(
     company: Text | None = None,
     limit: Annotated[int, Field(ge=1, le=100)] = 25,
     offset: Annotated[int, Field(ge=0, le=1000000)] = 0,
+    alternatives: Annotated[list[Text], Field(min_length=1, max_length=12)] | None = None,
 ) -> SearchResults:
     """Search offline sample, local indexed jobs, or fresh live boards. Preserve attribution.
 
@@ -38,6 +39,14 @@ async def search_jobs(
     title, company or skill. All keywords must match title, skills or
     description. Location is exact for samples and a substring for live jobs.
     """
+    if alternatives:
+        if (
+            mode != "indexed"
+            or any([query, location, title, keywords, company])
+            or offset > 500
+        ):
+            raise ToolError("Use alternatives alone in indexed mode with offset <= 500.")
+        return storage.planned(alternatives, limit, offset)
     if mode == "indexed":
         return storage.search(query, location, title, keywords, company, limit, offset)
     batch = await discover(mode, company=company)

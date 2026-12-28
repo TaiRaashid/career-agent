@@ -1,4 +1,10 @@
-# CareerAgent | Phase 7
+# CareerAgent | Phase 7.1
+
+Agent Mode now previews editable preferences, including required skills,
+OR groups, exclusions, cities, remote policy, student evidence and freshness.
+Try "Java or Python internships in Bengaluru or Pune, Docker preferred".
+Review the filters before running. Schema planning remains the default.
+See [the reliability guide](PHASE71.md) and [measured comparison](BENCHMARK71.md).
 
 ## Optional local agent
 

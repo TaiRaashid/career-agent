@@ -1,5 +1,36 @@
 # Discovery and indexing
 
+## Phase 7.1 search and refinement
+
+```mermaid
+flowchart TD
+    Goal --> Intent[SearchIntent preview and user edits]
+    Intent --> Validate[Validate profile and constraints]
+    Validate --> Status[Source coverage via MCP]
+    Status --> Strategy[Schema or native action]
+    Status -->|deterministic| Match
+    Strategy -->|hybrid retry| Native[Native action]
+    Native --> Plan
+    Strategy --> Plan[Validate and expand query]
+    Plan --> Search[Indexed MCP search]
+    Search --> Pages[Interleave BM25 rankings and deduplicate IDs]
+    Pages --> Match[MCP match_jobs]
+    Plan -->|profile action or fallback| Match
+    Match --> Filter[Enforce original hard filters]
+    Filter --> Coverage
+    Coverage -->|next offset within budget| Search
+    Coverage -->|sparse, counts and reasons| Strategy
+    Coverage -->|empty after keyword searches| Match
+    Coverage -->|finish| Results[Prefer evidence and diversify employers]
+```
+
+The existing graph routes through select_tool and validate_arguments on
+each dispatch. The diagram abbreviates those shared nodes. The planner
+receives only the goal, prior query summaries, aggregate rejection counts
+and budget information. Neither applicant facts nor job text enter planning.
+The UI holds editable filters and detailed passes in memory. SQLite persists
+reason codes and sanitized counters. See [Phase 7.1](PHASE71.md).
+
 ## Phase 7 control flow
 
 ```mermaid

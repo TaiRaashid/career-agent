@@ -1,6 +1,7 @@
 """Streamlit keeps the worker and private results in this session only."""
 
 import asyncio
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from queue import Empty, Queue
 from threading import Event
@@ -9,7 +10,45 @@ import streamlit as st
 from pydantic import ValidationError
 
 from .agent import Planner, Settings, run
+from .intent import SearchIntent
 from .profile import read_upload
+from .taxonomy import PATTERNS
+
+
+def edit_filters(goal):
+    intent = SearchIntent.parse(goal)
+    with st.expander("Review and edit interpreted preferences", expanded=True):
+        st.caption(
+            "Each OR group needs one match. All groups and required skills apply together."
+        )
+        data = intent.model_dump()
+        for key in ("roles", "aliases", "locations", "excluded_locations", "exclusions"):
+            raw = st.text_input(key.capitalize() + " (comma separated)", ", ".join(data[key]))
+            data[key] = [v.strip() for v in raw.split(",") if v.strip()]
+        for key in ("required", "preferred", "excluded"):
+            data[key] = st.multiselect(key.capitalize() + " skills", list(PATTERNS), data[key])
+        groups = st.text_input(
+            "OR groups (Java | Python ; AWS | Azure)",
+            " ; ".join(" | ".join(group) for group in data["alternatives"]),
+        )
+        data["alternatives"] = [
+            [v.strip() for v in group.split("|")]
+            for group in groups.split(";")
+            if group.strip()
+        ]
+        for key, choices in {
+            "level": ["any", "intern", "entry", "experienced"],
+            "remote": ["any", "required", "preferred", "excluded"],
+            "student": ["any", "preferred", "required"],
+        }.items():
+            data[key] = st.selectbox(key.capitalize(), choices, index=choices.index(data[key]))
+        data["recent"] = st.checkbox("Prefer recent postings", intent.recent)
+        data["worldwide_only"] = st.checkbox("Worldwide only", intent.worldwide_only)
+        data["days"] = (
+            st.number_input("Maximum age in days (0 disables)", 0, 365, intent.days or 0)
+            or None
+        )
+        return SearchIntent.model_validate(data)
 
 
 async def worker(kwargs, events, cancel):
@@ -43,7 +82,27 @@ def render():
     if "reviewed" in st.session_state:
         choices.insert(0, "Reviewed matching profile")
     source = st.selectbox("Candidate", choices)
-    kwargs = dict(goal=goal, config=config)
+    methods = ["schema", "native", "hybrid", "deterministic"]
+    method = st.selectbox(
+        "Planning strategy",
+        methods,
+        index=3 if config.deterministic else methods.index(config.method),
+    )
+    try:
+        intent = edit_filters(goal)
+    except ValueError:
+        st.warning("Review goal, technology names, location and conflicting filters.")
+        return
+    kwargs = dict(
+        goal=goal,
+        intent=intent,
+        config=config.model_copy(
+            update={
+                "deterministic": method == "deterministic",
+                "method": config.method if method == "deterministic" else method,
+            }
+        ),
+    )
     if source == "Paste resume":
         kwargs["text"] = st.text_area("Resume text")
     elif source == "Upload PDF or DOCX":
@@ -94,6 +153,31 @@ def render():
         if "answer" in state:
             s = state.answer
             st.caption("Deterministic fallback used" if s.fallback else "Local agent run")
+            st.write("Applied filters", s.intent.model_dump() if s.intent else {})
+            st.write(
+                f"{len(s.retrieved)} retrieved · {len(s.excluded)} excluded · "
+                f"{len(s.shortlist)} eligible · "
+                f"{len({m.job.company.casefold() for m in s.shortlist.values()})} employers"
+            )
+            st.write(
+                f"{sum(e['node'] == 'refine' for e in s.history)} refinements · "
+                f"{sum(a['ms'] for a in s.attempts)} ms model time · {s.elapsed:.2f} s total"
+            )
+            if s.excluded:
+                st.write("Exclusions", dict(Counter(s.excluded.values())))
+            if s.reasons:
+                st.text(
+                    ("Fallback and search events" if s.fallback else "Search events")
+                    + " · "
+                    + ", ".join(s.reasons)
+                )
+            for p in s.passes:
+                st.text(
+                    f"{', '.join(p['queries'])} · offset {p.get('offset', 0)} · "
+                    f"{p['returned']} returned · {p['eligible']} eligible"
+                )
+            for a in s.attempts:
+                st.text(f"{a['method']} · {a['ms']} ms · {a['tokens'] or 'unknown'} tokens")
             for error in s.errors:
                 st.warning(error)
             for action in s.strategy:

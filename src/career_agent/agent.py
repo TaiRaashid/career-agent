@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass, field
 from time import monotonic
@@ -14,9 +15,10 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
 from . import agent_tools
-from .geography import CONFIRMED, FOREIGN, WORLD
+from .geography import names
+from .intent import SearchIntent, normal, ranked
 from .local_model import Action, Planner, Settings
-from .matching import EARLY, Match, Results
+from .matching import Match, Results
 from .models import Job, SearchResults
 from .profile import Profile
 
@@ -30,7 +32,13 @@ class Run:
     refinements: int
     deadline: float
     id: str = field(default_factory=lambda: uuid4().hex)
-    preferences: dict = field(default_factory=dict)
+    intent: SearchIntent | None = None
+    reasons: list[str] = field(default_factory=list)
+    passes: list[dict] = field(default_factory=list)
+    excluded: dict[str, str] = field(default_factory=dict)
+    attempts: list[dict] = field(default_factory=list)
+    elapsed: float = 0
+
     strategy: list[Action] = field(default_factory=list)
     history: list[dict] = field(default_factory=list)
     retrieved: set[str] = field(default_factory=set)
@@ -45,45 +53,18 @@ class Run:
     calls: int = 0
     valid_actions: int = 0
 
+    def issue(self, reason):
+        if reason not in self.reasons:
+            self.reasons.append(reason)
+
 
 class State(TypedDict):
     run: Run
     route: str
 
 
-def acceptable(s, item):
-    j = item.job
-    if j.source == "sample" or item.location_status not in (CONFIRMED, WORLD):
-        return False
-    if s.preferences["remote"] and j.remote is not True:
-        return False
-    title = j.title.lower()
-    if s.profile.level == "intern" and not re.search(r"\bintern(ship)?\b", title):
-        return False
-    if s.profile.level == "entry" and (
-        not re.search(EARLY, title) or re.search(r"\bintern(ship)?\b", title)
-    ):
-        return False
-    if s.preferences["roles"] and not any(
-        re.search(pattern, title) for pattern in s.preferences["roles"]
-    ):
-        return False
-    cues = " ".join(
-        [title, *item.matched_skills, *item.other_skills_mentioned, *(j.skills or ())]
-    ).lower()
-    return all(re.search(r"\b" + skill + r"\b", cues) for skill in s.preferences["skills"])
-
-
-def ranked(s):
-    def key(m):
-        date = m.job.posted_at
-        fresh = date.toordinal() if date and s.preferences.get("recent") else 0
-        student = s.preferences.get("student") and bool(
-            re.search(r"\b(student|intern(ship)?|campus)\b", m.job.title, re.I)
-        )
-        return (-int(bool(student)), -fresh, -m.score, m.job.job_id)
-
-    return sorted(s.shortlist.values(), key=key)[:10]
+def equivalent(action):
+    return tuple(sorted(set(re.findall("[a-z0-9+#]+", normal(action.query)))))
 
 
 class Workflow:
@@ -97,6 +78,10 @@ class Workflow:
         self.progress = progress
         self.seen = set()
         self.page = []
+        self.remaining = config.candidates
+        self.offset = None
+        self.plan = []
+        self.broad = False
         self.next = "finish"
         self.result = None
 
@@ -121,6 +106,7 @@ class Workflow:
             success=ok,
             count=count,
             fallback=s.fallback,
+            reasons=s.reasons.copy(),
             remaining=[
                 s.models,
                 s.tools,
@@ -154,91 +140,176 @@ class Workflow:
         s.profile = Profile.model_validate(s.profile.model_dump())
         if not s.profile.skills and not s.profile.roles:
             s.errors.append("Add recognized skills or target roles.")
-        elif s.profile.locations and {x.lower() for x in s.profile.locations} != {"india"}:
-            s.errors.append("Agent Mode supports India only. Review location preferences.")
         else:
             self.next = "interpret_intent"
 
     def interpret_intent(self, s):
-        g = s.goal.lower()
-        if FOREIGN.search(g) or re.search(r"\b(non.remote|on.site only|not remote)\b", g):
-            s.errors.append("Use an India or worldwide goal without conflicting filters.")
-            return
-        roles = [
-            p for p in [r"back[ -]?end", r"full[ -]?stack", r"front[ -]?end"] if re.search(p, g)
-        ]
-        if not roles and re.search(r"\bdevelopers?\b", g):
-            roles = ["developer"]
-        skills = [
-            x
-            for x in ["python", "fastapi", "java", "rust", "javascript", "react"]
-            if re.search(r"\b" + x + r"\b", g)
-        ]
-        level = (
-            "intern"
-            if re.search(r"\bintern(ship)?s?\b", g)
-            else (
-                "entry"
-                if re.search(r"entry.level|fresher|graduate|junior", g)
-                else s.profile.level
+        try:
+            intent = s.intent or SearchIntent.parse(s.goal)
+            if intent.level == "intern" and s.profile.internship_available is False:
+                raise ValueError("Check internship availability in your reviewed profile.")
+            if intent.level not in ("any", s.profile.level) and s.profile.level != "any":
+                raise ValueError("Goal conflicts with selected experience level.")
+            places = set()
+            for place in s.profile.locations:
+                if not names(place):
+                    raise ValueError("Check candidate location preferences.")
+                places.update(names(place) - {"india"})
+            requested = names(" ".join(intent.locations))
+            if places and requested and not places.intersection(requested):
+                raise ValueError("Goal conflicts with candidate locations.")
+            if places and places <= names(" ".join(intent.excluded_locations)):
+                raise ValueError("All candidate locations were excluded.")
+            s.intent = intent.model_copy(
+                update={
+                    "locations": sorted(places.intersection(requested) or places or requested),
+                    "level": s.profile.level if intent.level == "any" else intent.level,
+                }
             )
-        )
-        s.preferences = dict(
-            remote=bool(re.search(r"\bremote\b", g)),
-            recent="recent" in g or "latest" in g,
-            student="student" in g,
-            roles=roles,
-            skills=skills,
-            level=level,
-        )
-        if level != s.profile.level and s.profile.level != "any":
-            s.errors.append("Goal conflicts with selected experience level.")
+        except ValueError as exc:
+            s.issue("intent interpretation failure")
+            s.errors.append(str(exc) if type(exc) is ValueError else "Review search filters.")
             return
-        targets = [p.replace("[ -]?", " " if p.startswith("full") else "") for p in roles]
         s.profile = s.profile.model_copy(
-            update={"locations": ["India"], "level": level, "roles": s.profile.roles or targets}
+            update={
+                "locations": ["India"],
+                "level": s.intent.level,
+                "roles": s.profile.roles or (s.intent.roles + s.intent.aliases)[:6],
+            }
         )
         self.request("get_source_status")
 
-    async def strategy(self, s):
-        tokens = None
-        if s.models and not s.fallback:
+    async def decide(self, s):
+        if not s.models:
+            s.issue("exhausted execution budget")
+            return None
+        if not s.calls and not await self.planner.healthy():
+            s.issue("model unavailable")
+            return None
+        hybrid = self.config.method == "hybrid"
+        for method in ["schema", "native"] if hybrid else [self.config.method]:
+            if not s.models:
+                s.issue("exhausted execution budget")
+                break
+            s.models -= 1
+            s.calls += 1
+            feedback = dict(
+                previous=[
+                    {**p, "queries": [q[:36] for q in p["queries"][:5]]} for p in s.passes[-3:]
+                ],
+                excluded=dict(Counter(s.excluded.values())),
+                remaining=dict(
+                    tools=s.tools,
+                    models=s.models,
+                    candidates=self.remaining,
+                    seconds=int(s.deadline - monotonic()),
+                ),
+            )
+            attempt = {"method": method, "tokens": None, "action": None}
+            s.attempts.append(attempt)
+            start = monotonic()
             try:
-                if not s.calls and not await self.planner.healthy():
-                    raise ConnectionError
-                s.models -= 1
-                s.calls += 1
-                action, tokens = await self.planner.choose(s.goal, s.strategy, len(s.shortlist))
-                action = Action.model_validate(action)
+                args = (
+                    s.goal,
+                    feedback if isinstance(self.planner, Planner) else s.strategy,
+                    len(s.shortlist),
+                )
+                kwargs = (
+                    {"native": method == "native"} if isinstance(self.planner, Planner) else {}
+                )
+                raw, attempt["tokens"] = await self.planner.choose(*args, **kwargs)
+                action = Action.model_validate(raw)
                 s.valid_actions += 1
-                if action in s.strategy:
-                    raise ValueError
-            except Exception as exc:
-                s.errors.append(f"Local planning failed ({type(exc).__name__}).")
-                s.fallback = True
-        else:
+                attempt["action"] = action
+                if (
+                    action.tool == "match_jobs"
+                    and self.broad
+                    or action.tool == "search_jobs"
+                    and any(
+                        a.tool == action.tool and equivalent(a) == equivalent(action)
+                        for a in s.strategy
+                    )
+                ):
+                    s.issue("repeated action")
+                    continue
+                return action
+            except TimeoutError:
+                s.issue("model timeout")
+            except (ValueError, TypeError):
+                s.issue("invalid structured action")
+            except Exception:
+                s.issue("model unavailable")
+            finally:
+                attempt["ms"] = round(1000 * (monotonic() - start))
+        return None
+
+    async def strategy(self, s):
+        previous = len(s.attempts)
+        action = await self.decide(s)
+        if action is None:
+            s.errors.append("Planner recovery: " + s.reasons[-1])
             s.fallback = True
-        if s.fallback:
-            action = Action(tool="match_jobs", query="software engineer")
-        s.strategy.append(action)
-        if action.tool == "search_jobs" and s.tools >= 2:
-            self.request("search_jobs", mode="indexed", query=action.query, limit=40)
+            self.match(s.profile)
         else:
-            roles = s.profile.roles or ([] if s.fallback else [action.query])
-            self.match(s.profile.model_copy(update={"roles": roles}))
-        return tokens
+            s.strategy.append(action)
+            if action.tool == "search_jobs" and s.tools >= 2 and self.remaining:
+                seed = action.query
+                terms = s.intent.terms()
+                if any(normal(t) in normal(seed) for t in terms) or not terms or s.passes:
+                    extras = terms
+                    if s.intent.level == "intern":
+                        extras = extras + ["intern", "internship"]
+                    if s.passes or len(seed.split()) > 1:
+                        extras = extras + [
+                            t
+                            for t in seed.split()
+                            if len(t) > 2
+                            and t.lower()
+                            not in {"and", "for", "with", "open", "the", "jobs", "roles"}
+                        ]
+                    phrases = [seed, *extras]
+                else:
+                    phrases = [seed]
+                self.plan = list(dict.fromkeys(x.lower() for x in phrases))[:12]
+                self.search(0)
+            else:
+                if action.tool == "search_jobs":
+                    s.issue("exhausted execution budget")
+                    s.fallback = True
+                self.match(s.profile)
+        return sum(a["tokens"] or 0 for a in s.attempts[previous:]) or None
+
+    def search(self, offset):
+        self.request(
+            "search_jobs",
+            mode="indexed",
+            alternatives=self.plan,
+            limit=min(self.config.page_size, self.remaining),
+            offset=offset,
+        )
 
     def match(self, profile, **kwargs):
-        self.request("match_jobs", profile=profile.model_dump(mode="json"), limit=50, **kwargs)
+        if not kwargs:
+            self.broad = True
+            self.offset = None
+        self.request(
+            "match_jobs",
+            profile=profile.model_dump(mode="json"),
+            limit=min(50, max(1, self.remaining)) if not kwargs else len(kwargs["job_ids"]),
+            **kwargs,
+        )
 
     def select_tool(self, s):
         if s.tools:
             self.next = "validate_arguments"
+        else:
+            s.issue("exhausted execution budget")
 
     def validate_arguments(self, s):
         self.gateway.validate(s.tool, s.args, s.retrieved, self.text)
         signature = (s.tool, json.dumps(s.args, sort_keys=True))
         if signature in self.seen:
+            s.issue("repeated action")
             s.errors.append("Stopped repeated call.")
             return
         self.seen.add(signature)
@@ -258,32 +329,64 @@ class Workflow:
         elif s.tool == "get_source_status":
             s.coverage["indexed"] = data["indexed"]
             if data["indexed"]:
-                self.next = "strategy"
+                if self.config.deterministic:
+                    self.match(s.profile)
+                else:
+                    self.next = "strategy"
             else:
+                s.issue("empty retrieval")
                 s.errors.append("Index empty. Run career-ingest separately.")
         elif s.tool == "search_jobs":
+            page = SearchResults.model_validate(data)
+            self.offset = page.next_offset
             self.page = [
                 j.job_id
-                for j in SearchResults.model_validate(data).jobs
-                if j.source != "sample"
+                for j in page.jobs
+                if j.source != "sample" and j.job_id not in s.retrieved
             ]
+            self.remaining -= len(self.page)
+            s.passes.append(
+                dict(
+                    queries=self.plan,
+                    offset=s.args["offset"],
+                    returned=len(page.jobs),
+                    eligible=0,
+                )
+            )
             s.retrieved.update(self.page)
             if self.page:
                 self.match(s.profile, job_ids=self.page)
             else:
+                if not page.jobs:
+                    s.issue("empty retrieval")
+                    if len(self.plan) == 1 and len(self.plan[0].split()) > 1:
+                        s.issue("excessively restrictive query")
                 self.next = "evaluate_coverage"
         elif s.tool == "match_jobs":
             result = Results.model_validate(data)
             s.coverage["evaluations"] = s.coverage.get("evaluations", 0) + result.evaluated
-            s.evaluated.update(s.args.get("job_ids", []))
+            pool = s.args.get("job_ids", [])
+            if not pool:
+                s.passes.append(
+                    dict(queries=["profile"], returned=len(result.matches), eligible=0)
+                )
+                self.remaining -= len(result.matches)
+            for key in pool:
+                s.evaluated.add(key)
+                s.excluded[key] = "profile or eligibility"
             for m in result.matches:
                 key = m.job.job_id
-                if "job_ids" in s.args and key not in s.args["job_ids"]:
+                if pool and key not in pool:
                     raise ValueError("Unexpected ID")
                 s.retrieved.add(key)
                 s.evaluated.add(key)
-                if acceptable(s, m):
+                reason = s.intent.reject(m)
+                if reason:
+                    s.excluded[key] = reason
+                else:
+                    s.excluded.pop(key, None)
                     s.shortlist[key] = m
+                    s.passes[-1]["eligible"] += 1
             self.next = "evaluate_coverage"
         else:
             job = Job.model_validate(data)
@@ -293,20 +396,32 @@ class Workflow:
 
     def evaluate_coverage(self, s):
         s.coverage["eligible"] = len(s.shortlist)
-        if len(s.shortlist) < 3 and s.refinements and s.tools and not s.fallback:
-            self.next = "refine"
-        elif (
-            not s.shortlist
-            and s.tools
-            and not s.fallback
-            and all(a.tool == "search_jobs" for a in s.strategy)
+        if not s.shortlist and s.passes[-1]["returned"]:
+            s.issue("no eligible matches")
+        if (
+            self.offset is not None
+            and self.remaining
+            and s.tools >= 2
+            and len(s.shortlist) < 10
         ):
-            # FTS requires every token. Recover from over-specific model queries.
+            self.search(self.offset)
+        elif (
+            len(s.shortlist) < 3
+            and s.refinements
+            and s.tools
+            and self.remaining
+            and not s.fallback
+            and not self.config.deterministic
+        ):
+            self.next = "refine"
+        elif not s.shortlist and s.tools and self.remaining and not self.broad:
             s.fallback = True
             self.match(s.profile)
         elif s.shortlist and s.tools:
             self.request("get_job_details", mode="indexed", job_id=ranked(s)[0].job.job_id)
         else:
+            if not s.shortlist and (not s.tools or not self.remaining):
+                s.issue("exhausted execution budget")
             self.next = "recommend"
 
     def refine(self, s):
@@ -347,6 +462,8 @@ class Workflow:
                     self.record(name, start, False)
                     raise
                 except Exception as exc:
+                    if name == "validate_arguments":
+                        self.s.issue("invalid tool arguments")
                     self.s.errors.append(f"{name} failed ({type(exc).__name__}).")
                     self.record(name, start, False)
                     self.next = "finish"
@@ -388,6 +505,7 @@ async def run(
     goal,
     *,
     profile=None,
+    intent: SearchIntent | None = None,
     text=None,
     config=None,
     planner=None,
@@ -397,6 +515,7 @@ async def run(
     c = config or Settings()
     start = monotonic()
     s = Run(goal, profile, c.models, c.tools, c.refinements, start + c.seconds)
+    s.intent = intent
     with closing(sqlite3.connect(c.history)) as db, tracing_context(enabled=False):
         db.execute(
             "CREATE TABLE IF NOT EXISTS events(run TEXT,step INTEGER,event TEXT,"
@@ -409,8 +528,11 @@ async def run(
                 flow.gateway = gateway
                 await flow.graph().ainvoke({"run": s}, config={"recursion_limit": 160})
         except (Exception, asyncio.CancelledError) as exc:
+            if isinstance(exc, TimeoutError):
+                s.issue("exhausted execution budget")
             s.errors.append(f"Agent interrupted ({type(exc).__name__}). Check MCP and timeout.")
             s.final = ranked(s)
             s.args = {}
             flow.record("interrupted", start, False)
+    s.elapsed = monotonic() - start
     return s
