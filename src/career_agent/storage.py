@@ -1,5 +1,7 @@
 """SQLite snapshots. One row per provider posting, one visible result per identity."""
 
+import hashlib
+import json
 import os
 import sqlite3
 import time
@@ -68,6 +70,21 @@ def connect():
                 )
             db.execute("PRAGMA user_version=6")
             db.commit()
+        if db.execute("PRAGMA user_version").fetchone()[0] < 7:
+            db.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE IF NOT EXISTS observations(
+              id TEXT PRIMARY KEY, employer TEXT, first_seen TEXT, modified TEXT,
+              digest TEXT, retired TEXT);
+            INSERT OR IGNORE INTO observations(id,employer)
+              SELECT id,lower(json_extract(data,'$.company')) FROM jobs;
+            CREATE INDEX IF NOT EXISTS first_date ON observations(first_seen);
+            CREATE TABLE IF NOT EXISTS changes(
+              run INTEGER, source TEXT, at TEXT, added INTEGER, updated INTEGER,
+              unchanged INTEGER, expired INTEGER, partial INTEGER);
+            PRAGMA user_version=7;
+            COMMIT;
+            """)
         with db:
             yield db
     finally:
@@ -103,11 +120,43 @@ def save(db, key, batch, run):
     stamp = now()
     errors = batch.errors
 
-    for job in batch.jobs:
+    added = updated = unchanged = 0
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    for job in {j.job_id: j for j in batch.jobs}.values():
         data = job.model_dump_json()
         expires = job.expires_at.timestamp() if job.expires_at else None
         if expires is not None and expires <= time.time():
+            db.execute(
+                "UPDATE jobs SET expires=? WHERE id=? AND source=?", (expires, job.job_id, key)
+            )
             continue
+        digest = fingerprint(job)
+        old = db.execute(
+            "SELECT o.digest,j.data FROM observations o "
+            "LEFT JOIN jobs j ON o.id=j.id WHERE o.id=?",
+            (job.job_id,),
+        ).fetchone()
+        if old and old[1]:
+            previous = old[0] or fingerprint(Job.model_validate_json(old[1]))
+            if previous == digest:
+                if not old[0]:
+                    db.execute(
+                        "UPDATE observations SET digest=? WHERE id=?", (digest, job.job_id)
+                    )
+                db.execute("UPDATE jobs SET seen=? WHERE id=?", (stamp, job.job_id))
+                unchanged += 1
+                continue
+            updated += 1
+        else:
+            added += 1
+        db.execute(
+            """INSERT INTO observations VALUES(?,?,?,?,?,NULL)
+            ON CONFLICT(id) DO UPDATE SET employer=excluded.employer,
+            modified=excluded.modified,
+            digest=excluded.digest,retired=NULL""",
+            (job.job_id, job.company.lower(), stamp, stamp, digest),
+        )
         cursor = db.execute(
             """INSERT INTO jobs(id,source,identity,data,seen,expires)
         VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,
@@ -121,9 +170,26 @@ def save(db, key, batch, run):
             "VALUES(?,?,?,?,?)",
             (rid, job.title, job.company, job.location, job.description),
         )
-    if not errors:
-        db.execute("DELETE FROM jobs WHERE source=? AND seen<>?", (key, stamp))
-    db.execute("DELETE FROM jobs WHERE expires<=unixepoch()")
+    complete = (
+        not errors
+        and batch.complete
+        and key.partition(":")[0] in {"lever", "greenhouse", "ashby"}
+    )
+    # Windows clock ticks may be shared by successive snapshots.
+    ids = json.dumps([job.job_id for job in batch.jobs]) if complete else "[]"
+    removed = db.execute(
+        """DELETE FROM jobs WHERE source=? AND
+        ((? AND id NOT IN (SELECT value FROM json_each(?))) OR expires<=unixepoch())
+        RETURNING id""",
+        (key, complete, ids),
+    ).fetchall()
+    db.executemany(
+        "UPDATE observations SET retired=? WHERE id=?", [(stamp, r[0]) for r in removed]
+    )
+    db.execute(
+        "INSERT INTO changes VALUES(?,?,?,?,?,?,?,?)",
+        (run, key, stamp, added, updated, unchanged, len(removed), not complete),
+    )
     db.executemany(
         "INSERT INTO errors VALUES(?,?,?,?)", [(run, key, msg, stamp) for msg in errors]
     )
@@ -132,6 +198,11 @@ def save(db, key, batch, run):
         error=?,count=(SELECT count(*) FROM jobs WHERE source=?) WHERE key=?""",
         (stamp, None if errors else stamp, "; ".join(errors) or None, key, key),
     )
+
+
+def fingerprint(job):
+    body = job.model_dump_json(exclude={"retrieved_at"})
+    return hashlib.sha256(body.encode()).hexdigest()
 
 
 def totals(db):

@@ -44,6 +44,7 @@ class Run:
     retrieved: set[str] = field(default_factory=set)
     evaluated: set[str] = field(default_factory=set)
     shortlist: dict[str, Match] = field(default_factory=dict)
+    adjustments: dict = field(default_factory=dict)
     coverage: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     final: list[Match] = field(default_factory=list)
@@ -68,6 +69,17 @@ def equivalent(action):
 
 
 class Workflow:
+    memory = None
+
+    def recommendations(self, s):
+        if self.memory is None:
+            return ranked(s)
+        from .recommend import rank
+
+        picks = rank(s.shortlist.values(), self.memory)[:10]
+        s.adjustments = {p.match.job.job_id: (p.reasons, p.note) for p in picks}
+        return [p.match for p in picks]
+
     def __init__(self, s, config, planner, gateway, text, db, progress):
         self.s = s
         self.config = config
@@ -249,7 +261,13 @@ class Workflow:
         if action is None:
             s.errors.append("Planner recovery: " + s.reasons[-1])
             s.fallback = True
-            self.match(s.profile)
+            if self.memory and not s.passes and s.tools >= 2 and s.intent.level == "intern":
+                self.plan = list(
+                    dict.fromkeys([*s.intent.terms()[:10], "intern", "internship"])
+                )
+                self.search(0)
+            else:
+                self.match(s.profile)
         else:
             s.strategy.append(action)
             if action.tool == "search_jobs" and s.tools >= 2 and self.remaining:
@@ -380,7 +398,7 @@ class Workflow:
                     raise ValueError("Unexpected ID")
                 s.retrieved.add(key)
                 s.evaluated.add(key)
-                reason = s.intent.reject(m)
+                reason = s.intent.reject(m) or (self.memory and self.memory.reject(m))
                 if reason:
                     s.excluded[key] = reason
                 else:
@@ -418,7 +436,9 @@ class Workflow:
             s.fallback = True
             self.match(s.profile)
         elif s.shortlist and s.tools:
-            self.request("get_job_details", mode="indexed", job_id=ranked(s)[0].job.job_id)
+            self.request(
+                "get_job_details", mode="indexed", job_id=self.recommendations(s)[0].job.job_id
+            )
         else:
             if not s.shortlist and (not s.tools or not self.remaining):
                 s.issue("exhausted execution budget")
@@ -429,11 +449,11 @@ class Workflow:
         self.next = "strategy"
 
     def recommend(self, s):
-        s.final = ranked(s)
+        s.final = self.recommendations(s)
 
     def finish(self, s):
         s.args = {}
-        s.final = ranked(s)
+        s.final = self.recommendations(s)
         if not s.final and not s.errors:
             s.errors.append("No verified matches. Try broader preferences.")
         self.next = END
@@ -510,6 +530,7 @@ async def run(
     config=None,
     planner=None,
     connect=agent_tools.session,
+    memory=None,
     progress=lambda event: None,
 ):
     c = config or Settings()
@@ -522,6 +543,7 @@ async def run(
             "PRIMARY KEY(run,step))"
         )
         flow = Workflow(s, c, planner or Planner(c), None, text, db, progress)
+        flow.memory = memory
         flow.record("start", start)
         try:
             async with asyncio.timeout_at(s.deadline), connect() as gateway:
@@ -531,7 +553,7 @@ async def run(
             if isinstance(exc, TimeoutError):
                 s.issue("exhausted execution budget")
             s.errors.append(f"Agent interrupted ({type(exc).__name__}). Check MCP and timeout.")
-            s.final = ranked(s)
+            s.final = flow.recommendations(s)
             s.args = {}
             flow.record("interrupted", start, False)
     s.elapsed = monotonic() - start

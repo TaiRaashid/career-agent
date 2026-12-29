@@ -1,5 +1,14 @@
 # CareerAgent development guide
 
+Read PHASE9.md and BENCHMARK9.md before changing discovery or personalization.
+Never run tests against personal stores or the user's job index. Isolate CAREER_DB
+and use temporary Journal instances. Keep first discovery distinct from publication.
+Only trusted complete board snapshots can retire omissions. Keep personal filters
+outside MCP schemas and model prompts. Require an explicit application confirmation
+and keep history independent of index expiry. Never install a scheduler in tests.
+Reproduce the offline comparison with
+`uv run --locked python -m career_agent.personal_eval`.
+
 For application preparation read PHASE8.md. Keep private evidence outside
 the job index. Persistence is opt-in. The dedicated application graph may
 send bounded, user-confirmed excerpts to local Ollama only. Never log prompts,

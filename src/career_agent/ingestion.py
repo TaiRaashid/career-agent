@@ -69,6 +69,23 @@ async def refresh(keys=None, role="software engineer", region="India"):
         sources = {r["key"]: dict(r) for r in db.execute("SELECT * FROM sources")}
         run = db.execute("INSERT INTO runs(started) VALUES(?)", (storage.now(),)).lastrowid
     limit = asyncio.Semaphore(budget("CAREER_CONCURRENCY", 3, 6))
+    backoff = {}
+
+    async def remember(response):
+        # Some adapters convert HTTPStatusError to Batch. Capture headers before that.
+        retry = response.headers.get("retry-after")
+        if response.status_code == 429 or retry:
+            try:
+                until = (
+                    time.time() + int(retry)
+                    if retry and retry.isdecimal()
+                    else parsedate_to_datetime(retry).timestamp()
+                    if retry
+                    else 0
+                )
+            except (ValueError, TypeError, OverflowError, OSError):
+                until = 0
+            backoff[asyncio.current_task()] = max(time.time() + 3600, until)
 
     async def one(key):
         source = sources.get(key)
@@ -79,7 +96,7 @@ async def refresh(keys=None, role="software engineer", region="India"):
             skipped[key] = "revisit via authorized page discovery"
             return
         async with limit:
-            if not reserve(key, COOLDOWN.get(key, 30)):
+            if not reserve(key, COOLDOWN.get(key, 120)):
                 skipped[key] = "cooldown"
                 return
             try:
@@ -91,21 +108,6 @@ async def refresh(keys=None, role="software engineer", region="India"):
                         board = Board.model_validate(source)
                         batch = await ADAPTERS[board.provider](board, client).fetch()
             except httpx.HTTPStatusError as exc:
-                retry = exc.response.headers.get("retry-after")
-                if retry:
-                    try:
-                        until = (
-                            time.time() + int(retry)
-                            if retry.isdecimal()
-                            else parsedate_to_datetime(retry).timestamp()
-                        )
-                    except (ValueError, TypeError, OverflowError, OSError):
-                        until = time.time() + 3600
-                    with storage.connect() as db:
-                        db.execute(
-                            "UPDATE sources SET next_request=max(next_request,?) WHERE key=?",
-                            (until, key),
-                        )
                 batch = Batch([], [f"{key}: HTTP {exc.response.status_code}"])
             except (
                 httpx.HTTPError,
@@ -120,10 +122,17 @@ async def refresh(keys=None, role="software engineer", region="India"):
                 batch = Batch([], [f"{key}: {type(exc).__name__}"])
             with storage.connect() as db:
                 storage.save(db, key, batch, run)
+                if until := backoff.pop(asyncio.current_task(), None):
+                    db.execute(
+                        "UPDATE sources SET next_request=max(next_request,?) WHERE key=?",
+                        (until, key),
+                    )
             counts[key] = len(batch.jobs)
             errors.extend(batch.errors)
 
-    async with httpx.AsyncClient(timeout=20, event_hooks={"request": [pace]}) as client:
+    async with httpx.AsyncClient(
+        timeout=20, event_hooks={"request": [pace], "response": [remember]}
+    ) as client:
         await asyncio.gather(
             *(one(key) for key in dict.fromkeys(sources if keys is None else keys))
         )

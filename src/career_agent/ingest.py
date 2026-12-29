@@ -39,6 +39,24 @@ async def import_boards(path):
         result = await verify(board, automatic=True)
         if result["verified"]:
             report["verified"].append(board.key)
+            hosts = {
+                "lever": "jobs.lever.co",
+                "ashby": "jobs.ashbyhq.com",
+                "greenhouse": "job-boards.greenhouse.io",
+                "smartrecruiters": "careers.smartrecruiters.com",
+            }
+            with storage.connect() as db:
+                db.execute(
+                    "INSERT OR REPLACE INTO discoveries VALUES(?,?,?,?,?,?)",
+                    (
+                        f"https://{hosts[board.provider]}/{board.board}",
+                        "board import",
+                        board.provider,
+                        board.key,
+                        "verified",
+                        storage.now(),
+                    ),
+                )
         report["errors"].extend(result["errors"])
     return report
 

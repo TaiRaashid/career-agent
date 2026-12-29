@@ -118,6 +118,66 @@ def render():
     else:
         kwargs["profile"] = st.session_state.reviewed
     state = st.session_state
+    if "journal" in state and st.checkbox(
+        "Use dashboard preferences and feedback for this run"
+    ):
+        from .daily import recent
+        from .recommend import Memory
+
+        journal = state.journal
+        scope = st.selectbox(
+            "Private filter",
+            [
+                "All eligible",
+                "Similar to saved",
+                "New since checkpoint",
+                "New employers since checkpoint",
+                "Saved deadlines within 7 days",
+            ],
+        )
+        allowed = None
+        if scope.startswith("Saved deadlines"):
+            from datetime import date, timedelta
+
+            from .models import JobSummary
+
+            today = date.today()
+            saved = {k for k, r in journal.current("action").items() if r["action"] == "Saved"}
+            due = [
+                r
+                for k, r in journal.current().items()
+                if (k in saved or r["stage"] == "Saved")
+                and r["deadline"]
+                and today.isoformat()
+                <= r["deadline"]
+                <= (today + timedelta(days=7)).isoformat()
+            ]
+            st.caption(f"{len(due)} saved deadlines · local lookup only")
+            for row in sorted(due, key=lambda r: r["deadline"]):
+                j = JobSummary.model_validate_json(row["snapshot"])
+                st.text(f"{row['deadline']} / {j.company} / {j.title}")
+            return
+        if "checkpoint" in scope:
+            since = journal.get("checkpoint")
+            if not since:
+                st.warning("Set a search checkpoint in Daily dashboard first.")
+                return
+            allowed = set(recent(since, "employers" in scope))
+        modes = ["baseline", "explicit", "learned"]
+        mode = (
+            "learned"
+            if scope == "Similar to saved"
+            else st.selectbox(
+                "Private ranking", modes, index=modes.index(state.get("ranking", "baseline"))
+            )
+        )
+        kwargs["memory"] = Memory.read(journal, mode, allowed, scope == "Similar to saved")
+        if scope == "Similar to saved" and not kwargs["memory"].signals:
+            st.warning("Record Saved feedback on the dashboard first.")
+            return
+        st.caption(
+            "Applied and dismissed jobs excluded. Check saved deadlines in Applications."
+        )
     if st.button("Start agent", disabled="worker" in state, type="primary"):
         state.pop("answer", None)
         state.events = Queue()
@@ -185,6 +245,9 @@ def render():
             for i, m in enumerate(s.final, 1):
                 j = m.job
                 with st.container(border=True):
+                    if j.job_id in s.adjustments:
+                        changes, note = s.adjustments[j.job_id]
+                        st.write("Personal adjustments", changes, note)
                     st.text(f"{i}. {j.company} | {j.title} | {m.score}/100")
                     st.text(f"{j.location} | {m.location_status} | {j.posted_at or 'Undated'}")
                     st.text(f"{j.job_id} · {j.attribution or j.source}")

@@ -139,6 +139,8 @@ def review(lib, records):
 def applications(lib, records):
     state = st.session_state
     jobs = {}
+    if queued := state.get("prepare_job"):
+        jobs[queued.job_id] = queued
     if "answer" in state:
         jobs.update({m.job.job_id: m.job for m in state.answer.final})
     if "rank_result" in state:

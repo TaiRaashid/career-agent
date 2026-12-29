@@ -1,5 +1,35 @@
 # Discovery and indexing
 
+## Phase 9 discovery and personal journal
+
+```mermaid
+flowchart TD
+    Manual[Explicit CLI or opt-in Windows task] --> Due[Due sources and reservations]
+    Due --> Public[Public provider adapters]
+    CSV[Explicit registry import] --> Verify[Verify public board and record origin]
+    Verify --> Index
+    Public --> Index[(Jobs, FTS, observations and run changes)]
+    Index --> Matching[Existing deterministic matching]
+    Index --> MCP[Existing five read-only agent capabilities]
+    MCP --> Graph[Search LangGraph]
+    Graph --> Hard[Local eligibility and duplicate checks]
+    Matching --> Hard
+    Click[User actions only] --> Journal[(Temporary or local private journal)]
+    Journal --> Filters[Local preferences and bounded feedback]
+    Filters --> Hard
+    Filters --> Rank[Optional reranking]
+    Hard --> Rank
+    Rank --> Daily[Daily dashboard]
+    Journal --> Tracker[Manual tracker and CSV]
+    Daily --> Prep[Phase 8 review and preparation]
+    Tracker --> Prep
+```
+
+The search graph uses an authorized in-process snapshot in observation and
+recommendation nodes. The planner has no journal tool. The tracker passes a
+job selection to the preparation page, which resolves the active record again.
+See [Phase 9](PHASE9.md) for storage semantics and benchmark constraints.
+
 ## Phase 8 application preparation
 
 ```mermaid

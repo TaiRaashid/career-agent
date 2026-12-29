@@ -20,6 +20,7 @@ from .samples import JOBS
 class Batch:
     jobs: list[Job]
     errors: list[str]
+    complete: bool = True
 
 
 class JobSource(Protocol):
@@ -77,7 +78,7 @@ async def request(client: httpx.AsyncClient, url: str, *, method="GET", retries=
     for attempt in range(retries + 1):
         try:
             response = await client.request(method, url, **kwargs)
-            if response.status_code not in {408, 429, 500, 502, 503, 504} or attempt == retries:
+            if response.status_code not in {408, 500, 502, 503, 504} or attempt == retries:
                 response.raise_for_status()
                 return response.json()
             if "retry-after" in response.headers:
@@ -172,7 +173,11 @@ class PublicBoard:
                 continue
         skipped = len(rows) - len(jobs)
         errors = [f"{name}: skipped {skipped} invalid postings"] if skipped else []
-        return Batch(jobs, errors)
+        if self.config.provider == "greenhouse" and isinstance(data, dict):
+            meta = data.get("meta")
+            if isinstance(meta, dict) and meta.get("total", len(rows)) != len(rows):
+                errors.append(f"{name}: incomplete board")
+        return Batch(jobs, errors, complete=external_id is None)
 
 
 class Greenhouse(PublicBoard):

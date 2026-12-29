@@ -24,8 +24,17 @@ page = st.sidebar.radio(
         "Personal Knowledge Base",
         "Evidence Review",
         "Application Preparation",
+        "Daily dashboard",
+        "Preferences",
+        "Applications",
     ],
+    key="navigation",
 )
+if page in ("Daily dashboard", "Preferences", "Applications"):
+    from career_agent.dashboard import render
+
+    render(page)
+    st.stop()
 if page not in ("Matching", "Agent Mode"):
     try:
         from career_agent.application_ui import render

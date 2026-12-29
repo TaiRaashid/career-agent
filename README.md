@@ -1,4 +1,22 @@
-# CareerAgent | Phase 8
+# CareerAgent | Phase 9
+
+## Daily job search
+
+Use **Preferences** to enter target titles, or review your profile in Matching.
+Open **Daily dashboard** for new sightings, publication dates, saved jobs
+and optional feedback ranking. **Applications** tracks manual updates and
+hands active jobs to Application Preparation. By default these three pages
+share a temporary journal. Open persistent storage before entering anything
+you want to keep. The app never applies or contacts an employer.
+
+```powershell
+uv sync --locked --all-extras
+uv run --locked --all-extras streamlit run app.py
+```
+
+[Phase 9 guide](PHASE9.md) includes incremental refresh, ten additional
+verified boards, optional scheduling and privacy controls. The
+[measurements](BENCHMARK9.md) explain why the baseline stays selected.
 
 ## Local evidence and application preparation
 
