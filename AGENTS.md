@@ -1,5 +1,14 @@
 # CareerAgent development guide
 
+For application preparation read PHASE8.md. Keep private evidence outside
+the job index. Persistence is opt-in. The dedicated application graph may
+send bounded, user-confirmed excerpts to local Ollama only. Never log prompts,
+evidence, drafts or embedding inputs. Keep prep_server.py separate from the
+eight search tools. No employer contact or automatic application submission.
+Use isolated synthetic records. Run the offline retrieval check with
+`uv run --locked --extra preparation python -m career_agent.rag_eval`.
+Model downloads and live benchmarks must remain separate from automated tests.
+
 For Phase 7.1 read PHASE71.md. Keep hard filters independent of generated
 search phrases. Preserve legacy search order unless alternatives are supplied.
 Never use holdout.py to tune prompts. Report fault injections separately.
@@ -11,7 +20,8 @@ Maintain the five-tool allowlist in agent_tools.py, require indexed mode,
 and validate discovered schemas before invoking a tool. Keep job text,
 profile facts and resumes out of prompts. Keep checkpoints count-only
 with redacted arguments. Never auto-resume, ingest or apply from the graph.
-Use synthetic inputs and temporary indexes in CI. Run
+These prompt restrictions apply to search planning. Use synthetic inputs
+and temporary indexes in CI. Run
 `uv run --locked --extra agent python scripts/evaluate_agent.py` offline.
 Live model benchmarks require explicit opt-in.
 
@@ -25,7 +35,7 @@ provider contracts or permissions. Keep the eight current tool names compatible.
   Live mode uses company boards. Refresh is the explicit durable ingestion step.
 - Never substitute fictional jobs, submit applications, automate LinkedIn or Indeed,
   integrate Globe Hiring, or transmit profiles, secrets or resumes as search text.
-  Keep local ranking independent of discovery. No hosted LLM or RAG.
+  Keep local ranking independent of discovery. No hosted inference or retrieval.
 - Use official documented APIs and provider attribution. Retain remote feed URLs,
   expiration checks and request cooldowns. Treat every remote field as untrusted.
 - No arbitrary URL fetching. Page access requires operator review, exact URL

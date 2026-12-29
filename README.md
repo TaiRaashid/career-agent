@@ -1,4 +1,29 @@
-# CareerAgent | Phase 7.1
+# CareerAgent | Phase 8
+
+## Local evidence and application preparation
+
+From PowerShell, launch the local UI with lexical evidence retrieval.
+
+```powershell
+uv run --locked --extra ui --extra preparation streamlit run app.py
+```
+
+For optional CPU MiniLM retrieval, install the pinned public encoder once
+and include the embeddings extra when launching.
+
+```powershell
+uv run --locked --extra embeddings python scripts/install_encoder.py
+uv run --locked --all-extras streamlit run app.py
+```
+
+Import excerpts in **Personal Knowledge Base**. Correct and confirm facts
+in **Evidence Review**. Run Matching or Agent Mode, then choose a posting in
+**Application Preparation**. Inspect the requirement links and approve the
+exact edited version before downloading Markdown or DOCX. No submission occurs.
+Evidence defaults to session memory. Local SQLite persistence requires explicit
+opt-in. Read [Phase 8](PHASE8.md) before working with personal information.
+
+## Phase 7.1 search
 
 Agent Mode now previews editable preferences, including required skills,
 OR groups, exclusions, cities, remote policy, student evidence and freshness.

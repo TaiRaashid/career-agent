@@ -1,5 +1,36 @@
 # Discovery and indexing
 
+## Phase 8 application preparation
+
+```mermaid
+flowchart TD
+    Input[Text, PDF, DOCX or manual entry] --> Sections[Section records and stable IDs]
+    Sections --> Review[User verification]
+    Review --> Evidence[(Private SQLite in memory or opt-in local file)]
+    Evidence --> Lex[FTS5 BM25]
+    Evidence --> Cache[Content hash and version cache]
+    Cache --> Vector[CPU MiniLM and NumPy cosine]
+    Jobs[(Job index)] --> Validate[Validate active selected ID]
+    Validate --> Gate[Validate evidence and question]
+    Gate --> Requirements[Extract requirements]
+    Requirements --> Retrieve[Evidence retrieval]
+    Lex --> Retrieve
+    Vector --> Retrieve
+    Retrieve --> Select[Select bounded context]
+    Select --> Generate[Local Ollama structured proposal]
+    Generate --> Check[Check references and exact wording]
+    Check -->|one revision| Generate
+    Check --> Human[Review and edit]
+    Human -->|approve exact version| Export[Markdown or DOCX]
+    Human --> Discard
+```
+
+This graph is separate from job search. The search agent still discovers
+the same eight tools and retains its five read-only capabilities. The
+application MCP process accepts caller-confirmed excerpts in memory and
+cannot open the saved library. It requires a startup flag for generation.
+See [PHASE8.md](PHASE8.md) for privacy, validation and measurement details.
+
 ## Phase 7.1 search and refinement
 
 ```mermaid

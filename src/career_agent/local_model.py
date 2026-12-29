@@ -1,4 +1,4 @@
-"""Local planning only. Neither job bodies nor profiles enter the model."""
+"""Loopback inference. Only application preparation accepts reviewed excerpts."""
 
 import asyncio
 from threading import Lock
@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     page_size: int = Field(50, ge=1, le=50)
     context: int = Field(4096, ge=512, le=8192)
     output: int = Field(96, ge=16, le=512)
+    draft_output: int = Field(320, ge=64, le=768)
+    draft_timeout: float = Field(65, gt=0, le=150)
     timeout: float = Field(35, gt=0)
     models: int = Field(5, ge=0, le=10)
     tools: int = Field(8, ge=1, le=20)
@@ -71,6 +73,20 @@ class Planner:
                 )
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
             return False
+
+    async def generate(self, prompt, schema):
+        if not await self.healthy():
+            raise ConnectionError("Local model unavailable")
+        async with asyncio.timeout(self.config.draft_timeout):
+            while not _GATE.acquire(blocking=False):
+                await asyncio.sleep(0.1)
+            try:
+                with tracing_context(enabled=False):
+                    return await self.llm.with_structured_output(
+                        schema, method="json_schema"
+                    ).ainvoke(prompt)
+            finally:
+                _GATE.release()
 
     async def choose(self, goal, previous, count, native=None):
         if native is None:

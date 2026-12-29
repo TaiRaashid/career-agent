@@ -1,4 +1,4 @@
-"""Local-only Streamlit entry point. No remote discovery or profile persistence."""
+"""Local Streamlit entry point with optional private evidence storage."""
 
 import os
 
@@ -12,11 +12,29 @@ from career_agent.taxonomy import IMPLIED
 st.set_page_config(page_title="CareerAgent | Local matches", layout="wide")
 st.title("CareerAgent")
 count, sources, revision = storage.overview()
-st.caption(f"{count:,} indexed openings  /  Local matching  /  No resume saved")
+st.caption(f"{count:,} indexed openings  /  Local matching")
 if not count:
     st.info("Populate your local index with uv run --locked career-ingest before matching.")
 
-if st.sidebar.radio("Mode", ["Matching", "Agent Mode"]) == "Agent Mode":
+page = st.sidebar.radio(
+    "Mode",
+    [
+        "Matching",
+        "Agent Mode",
+        "Personal Knowledge Base",
+        "Evidence Review",
+        "Application Preparation",
+    ],
+)
+if page not in ("Matching", "Agent Mode"):
+    try:
+        from career_agent.application_ui import render
+    except ImportError:
+        st.error("Install with uv sync --locked --extra ui --extra preparation")
+    else:
+        render(page)
+    st.stop()
+if page == "Agent Mode":
     try:
         from career_agent.agent_ui import render
     except ImportError:
