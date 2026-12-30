@@ -27,7 +27,60 @@ LIMITS = {
     GOOGLE[-1]: (5, 20, 250000, 0),
 }
 Mode = Literal["LOCAL_ONLY", "CLOUD_PUBLIC", "CLOUD_APPROVED"]
-Task = Literal["intent", "requirements", "skill", "bullet", "answer", "plan", "adversarial"]
+Task = Literal[
+    "intent",
+    "requirements",
+    "skill",
+    "bullet",
+    "answer",
+    "plan",
+    "adversarial",
+    "strategy",
+    "extract",
+    "assess",
+]
+
+Kind = Literal[
+    "skill",
+    "experience",
+    "education",
+    "graduation",
+    "location",
+    "remote",
+    "student",
+    "employment",
+    "salary",
+    "responsibility",
+    "ambiguous",
+]
+Priority = Literal["mandatory", "preferred", "unspecified"]
+Relation = Literal["direct", "transferable", "partial", "missing", "contradicted", "review"]
+
+
+class Strategy(BaseModel, extra="forbid"):
+    tool: Literal["search_jobs", "match_jobs"]
+    queries: list[str]
+
+
+class Passage(BaseModel, extra="forbid"):
+    line: int
+    kind: Kind
+    priority: Priority
+
+
+class Extraction(BaseModel, extra="forbid"):
+    items: list[Passage]
+
+
+class Judgment(BaseModel, extra="forbid"):
+    line: int
+    relation: Relation
+    evidence: list[int]
+    focus: Literal["design", "debugging", "testing", "tradeoffs", "clarify"]
+
+
+class Assessment(BaseModel, extra="forbid"):
+    items: list[Judgment]
 
 
 class Intent(BaseModel, extra="forbid"):
@@ -67,6 +120,9 @@ class Plan(BaseModel, extra="forbid"):
 
 
 SCHEMAS = {
+    "strategy": Strategy,
+    "extract": Extraction,
+    "assess": Assessment,
     "intent": Intent,
     "requirements": Requirements,
     "skill": Skill,

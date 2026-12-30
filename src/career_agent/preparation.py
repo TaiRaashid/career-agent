@@ -16,7 +16,7 @@ from .evidence import Library
 from .local_model import Planner, Settings
 from .models import JobId
 from .profile import skills
-from .requirements import DEGREE, MUST, OPTIONAL, YEARS
+from .requirements import DEGREE, YEARS, passages
 from .retrieval import Hit, retrieve
 
 Kind = Literal[
@@ -60,35 +60,7 @@ class Requirement(BaseModel):
 
 
 def requirements(job):
-    category = "unspecified"
-    result = []
-    for line in (job.description or "")[:30000].splitlines():
-        for clause in re.split(r"(?<=[.!?])\s+|;", line):
-            clause = clause.strip(" •-\t")
-            if not clause:
-                continue
-            low = clause.lower()
-            if re.fullmatch(r"(key |main )?(responsibilities|duties|what you.ll do):?", low):
-                category = "responsibility"
-                continue
-            if re.fullmatch(
-                r"(minimum qualifications|requirements|required skills|"
-                r"preferred qualifications|preferred skills|nice to have):?",
-                low,
-            ):
-                category = "preferred" if OPTIONAL.search(low) else "mandatory"
-                continue
-            kind = category
-            if OPTIONAL.search(low):
-                kind = "preferred"
-            elif MUST.search(low) or "requirements:" in low:
-                kind = "mandatory"
-            elif re.match(
-                r"(build|maintain|design|develop|implement|you will|responsibilities)", low
-            ):
-                kind = "responsibility"
-            result.append(Requirement(category=kind, text=clause[:500]))
-    return result[:60]
+    return [Requirement(category=kind, text=text) for kind, text in passages(job.description)]
 
 
 def link(requirement, hits):

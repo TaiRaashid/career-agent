@@ -1,5 +1,39 @@
 # Discovery and indexing
 
+## Phase 10B search and candidate fit
+
+```mermaid
+flowchart TD
+    Goal[User goal] --> Intent[Local SearchIntent and user review]
+    Intent --> LangGraph[Existing bounded LangGraph]
+    LangGraph --> Choice{Planner choice}
+    Choice --> Local[Deterministic or local Ollama]
+    Choice -->|Consent and public filters only| Public[Groq or Gemini structured strategy]
+    Public --> Validate[Local action validation]
+    Local --> Validate
+    Validate --> MCP[Restricted MCP client]
+    MCP --> Indexed[Verified job records]
+    Indexed -->|Aggregate outcomes| LangGraph
+    Indexed --> Selection[Explicit job selection]
+    Paste[Unverified pasted vacancy] --> Selection
+    Selection --> Lines[Numbered job passages]
+    Lines --> Retrieve[Local BM25 and optional MiniLM]
+    Verified[Verified evidence and reviewed profile] --> Retrieve
+    Retrieve --> Preview[Redacted bounded request preview]
+    Preview -->|Exact approval| Router[Phase 10A router and ledger]
+    Router --> Checks[Local citation and classification checks]
+    Retrieve --> Checks
+    Checks --> Advice[Advisory fit report]
+    Advice -->|Active indexed ID only| Prep[Local Phase 8 approval workflow]
+```
+
+Cloud planners return proposals. Only LangGraph dispatches validated indexed
+calls. Feedback excludes job bodies, candidate facts and journal contents.
+Fit uses the shared Phase 8 clause parser. Model results select numbered
+passages, relationship proposals, evidence pointers and interview focus.
+Local code resolves the actual text, validates evidence and applies hard
+conflicts. Neither model inserts facts into a draft. See [Phase 10B](PHASE10B.md).
+
 ## Phase 10A model evaluation
 
 ```mermaid
@@ -22,10 +56,11 @@ flowchart TD
 ```
 
 Only the model adapter handles credentials. A reviewed redacted request can
-be bound to a specific payload via the library API. The user interfaces never
-construct one. A planning prediction is data and has no execution authority.
-No path from this benchmark to the live agent, evidence store, job data or
-draft approval exists. The production LangChain adapter remains independent.
+be bound to a specific payload via the library API. The Phase 10A evaluation
+page uses synthetic inputs only. A planning prediction has no execution authority.
+The synthetic benchmark stays isolated. Phase 10B reuses the transport and
+policy layer for separately authorized workflows. The production LangChain
+draft adapter remains independent.
 
 ## Phase 9 discovery and personal journal
 

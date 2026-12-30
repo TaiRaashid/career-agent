@@ -83,11 +83,24 @@ def render():
         choices.insert(0, "Reviewed matching profile")
     source = st.selectbox("Candidate", choices)
     methods = ["schema", "native", "hybrid", "deterministic"]
+    from .llm.base import GROQ
+    from .planning import CLOUD, PublicPlanner
+
+    engines = [
+        "Local AI agent",
+        "Deterministic search",
+        "Groq cloud agent",
+        "Gemini cloud agent",
+    ]
+    engine = st.selectbox("Search engine", engines, index=int(config.deterministic))
     method = st.selectbox(
         "Planning strategy",
         methods,
-        index=3 if config.deterministic else methods.index(config.method),
+        index=methods.index(config.method),
+        disabled=engine != engines[0],
     )
+    if engine != engines[0]:
+        method = "deterministic" if engine == engines[1] else "schema"
     try:
         intent = edit_filters(goal)
     except ValueError:
@@ -178,7 +191,32 @@ def render():
         st.caption(
             "Applied and dismissed jobs excluded. Check saved deadlines in Applications."
         )
-    if st.button("Start agent", disabled="worker" in state, type="primary"):
+    consent = True
+    if engine in engines[2:]:
+        import hashlib
+        import json
+
+        from .fit import redact
+
+        model = st.selectbox(
+            "Cloud planner", [m for m in CLOUD if (m in GROQ) == (engine == engines[2])]
+        )
+
+        def clean(value):
+            if isinstance(value, list):
+                return [clean(v) for v in value]
+            return redact(value) if isinstance(value, str) else value
+
+        public = {k: clean(v) for k, v in intent.model_dump().items()}
+        st.caption(
+            "Review public search filters. Only these, previous model terms, "
+            "aggregate counts, exclusion categories and remaining budget go to the provider."
+        )
+        st.json(public)
+        stamp = hashlib.sha256((model + json.dumps(public)).encode()).hexdigest()
+        consent = st.checkbox("Authorize cloud planning for this search", key="plan" + stamp)
+        kwargs["planner"] = PublicPlanner(model, public)
+    if st.button("Start agent", disabled="worker" in state or not consent, type="primary"):
         state.pop("answer", None)
         state.events = Queue()
         state.cancel = Event()
@@ -212,7 +250,16 @@ def render():
             st.dataframe(state.trace, hide_index=True)
         if "answer" in state:
             s = state.answer
-            st.caption("Deterministic fallback used" if s.fallback else "Local agent run")
+            st.caption("Deterministic fallback used" if s.fallback else "Indexed agent search")
+            if any(a["method"] in CLOUD for a in s.attempts):
+                from contextlib import closing
+
+                from .evidence import ROOT
+                from .llm.quotas import Ledger
+
+                ledger = Ledger(ROOT / "llm.sqlite3")
+                with st.expander("Rolling quota usage"), closing(ledger.db):
+                    st.dataframe(ledger.stats(), hide_index=True)
             st.write("Applied filters", s.intent.model_dump() if s.intent else {})
             st.write(
                 f"{len(s.retrieved)} retrieved · {len(s.excluded)} excluded · "
@@ -225,6 +272,16 @@ def render():
             )
             if s.excluded:
                 st.write("Exclusions", dict(Counter(s.excluded.values())))
+            if not s.final:
+                st.info(
+                    "No verified results. "
+                    + (
+                        "Most common exclusion: "
+                        + Counter(s.excluded.values()).most_common(1)[0][0]
+                        if s.excluded
+                        else "Review coverage, keywords and the execution warnings."
+                    )
+                )
             if s.reasons:
                 st.text(
                     ("Fallback and search events" if s.fallback else "Search events")
@@ -249,6 +306,9 @@ def render():
                         changes, note = s.adjustments[j.job_id]
                         st.write("Personal adjustments", changes, note)
                     st.text(f"{i}. {j.company} | {j.title} | {m.score}/100")
+                    from .fit_ui import link
+
+                    link(j, "agent" + j.job_id)
                     st.text(f"{j.location} | {m.location_status} | {j.posted_at or 'Undated'}")
                     st.text(f"{j.job_id} · {j.attribution or j.source}")
                     st.text("Matched: " + ", ".join(m.matched_skills))

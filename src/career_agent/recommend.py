@@ -66,19 +66,22 @@ class Memory:
 
     def reject(self, m):
         j = m.job
-        p = self.prefs
-        place = (j.location or "").casefold()
         if j.job_id in self.blocked or identity(j) in self.blocked:
             return "previous action"
         if self.allowed is not None and j.job_id not in self.allowed:
             return "outside requested discovery window"
-        if lower(p.required) - features(m) or lower(p.excluded) & features(m):
+        return self.preference_filter(j, features(m), m.location_status)
+
+    def preference_filter(self, j, technology, status):
+        p = self.prefs
+        place = (j.location or "").casefold()
+        if lower(p.required) - technology or lower(p.excluded) & technology:
             return "technology filter"
         if names(place).intersection(names(" ".join(p.excluded_locations))) or any(
             re.search(r"\b" + re.escape(x) + r"\b", place) for x in lower(p.excluded_locations)
         ):
             return "excluded location"
-        if p.require_location and p.locations and m.location_status not in (CONFIRMED, WORLD):
+        if p.require_location and p.locations and status not in (CONFIRMED, WORLD):
             return "unconfirmed location"
         if (
             p.require_location

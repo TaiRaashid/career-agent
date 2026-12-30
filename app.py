@@ -28,9 +28,15 @@ page = st.sidebar.radio(
         "Preferences",
         "Applications",
         "AI evaluation",
+        "Analyze My Fit",
     ],
     key="navigation",
 )
+if page == "Analyze My Fit":
+    from career_agent.fit_ui import render
+
+    render()
+    st.stop()
 if page == "AI evaluation":
     from career_agent.llm.ui import render
 
@@ -92,6 +98,9 @@ def opening(item):
         details.text(f"{j.location or 'Location unknown'} | {item.location_status}")
         details.caption(f"{j.source} / {j.posted_at.date() if j.posted_at else 'Date unknown'}")
         score.metric("Relevance", f"{item.score}/100")
+        from career_agent.fit_ui import link
+
+        link(j, "matching" + key)
         st.text("Matched: " + (", ".join(item.matched_skills) or "No skill overlap detected"))
         if item.missing_requirements:
             st.text("Check eligibility: " + " / ".join(item.missing_requirements))

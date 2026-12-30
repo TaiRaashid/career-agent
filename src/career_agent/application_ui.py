@@ -35,6 +35,8 @@ def clear_draft():
 
 def changed():
     clear_draft()
+    st.session_state.pop("fit_preview", None)
+    st.session_state.pop("fit_result", None)
     st.session_state.kb_version = uuid4().hex
     st.rerun()
 

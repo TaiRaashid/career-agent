@@ -142,3 +142,35 @@ def checks(profile, body, missing):
             ):
                 gaps.append(skill + " required but not evidenced")
     return list(dict.fromkeys(gaps)), preferred[:8]
+
+
+def passages(description):
+    category = "unspecified"
+    result = []
+    for line in (description or "")[:30000].splitlines():
+        for clause in re.split(r"(?<=[.!?])\s+|;", line):
+            clause = clause.strip(" •-\t")
+            if not clause:
+                continue
+            low = clause.lower()
+            if re.fullmatch(r"(key |main )?(responsibilities|duties|what you.ll do):?", low):
+                category = "responsibility"
+                continue
+            if re.fullmatch(
+                r"(minimum qualifications|requirements|required skills|"
+                r"preferred qualifications|preferred skills|nice to have):?",
+                low,
+            ):
+                category = "preferred" if OPTIONAL.search(low) else "mandatory"
+                continue
+            kind = category
+            if OPTIONAL.search(low):
+                kind = "preferred"
+            elif MUST.search(low) or "requirements:" in low:
+                kind = "mandatory"
+            elif re.match(
+                r"(build|maintain|design|develop|implement|you will|responsibilities)", low
+            ):
+                kind = "responsibility"
+            result.append((kind, clause[:500]))
+    return result[:60]

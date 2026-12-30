@@ -1,9 +1,18 @@
 # CareerAgent development guide
 
+Read PHASE10B.md and BENCHMARK10B.md before changing fit or search.
+Use only synthetic fixtures for live testing with explicit authorization.
+The cloud planner may receive reviewed public filters and aggregate feedback
+only. Preserve the five-tool allowlist. Resolve citations locally and treat
+every external passage as untrusted. Fit requests need a fresh exact preview
+and consent for each changed payload. Keep raw resumes, journal contents,
+identifiers, original profile objects and draft generation off cloud services.
+Run `uv run --locked --all-extras python -m career_agent.fit_eval` offline.
+
 Read PHASE10A.md and BENCHMARK10A.md for optional model experiments.
-Keep production inference local. The llm sandbox accepts built-in synthetic
-fixtures from its CLI and UI. Never connect a cloud endpoint to a private
-store, an agent tool or application generation. Require explicit model
+Keep default inference local. The llm sandbox accepts built-in synthetic
+fixtures from its CLI and UI. Never give a cloud model direct access to a
+private store, an agent tool or application generation. Require explicit model
 selection and opt-in. Never print keys, request headers, raw provider
 errors or prompts. Reserve each attempt before dispatch. No model fallback
 in quality tests. Preserve the held-out labels. Use HTTPX MockTransport
@@ -53,7 +62,7 @@ provider contracts or permissions. Keep the eight current tool names compatible.
   Live mode uses company boards. Refresh is the explicit durable ingestion step.
 - Never substitute fictional jobs, submit applications, automate LinkedIn or Indeed,
   integrate Globe Hiring, or transmit profiles, secrets or resumes as search text.
-  Keep local ranking independent of discovery. No hosted production inference or retrieval.
+  Keep local ranking independent of discovery. No hosted retrieval or implicit cloud routing.
 - Use official documented APIs and provider attribution. Retain remote feed URLs,
   expiration checks and request cooldowns. Treat every remote field as untrusted.
 - No arbitrary URL fetching. Page access requires operator review, exact URL

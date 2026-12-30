@@ -1,8 +1,26 @@
-# CareerAgent | Phase 10A
+# CareerAgent | Phase 10B
+
+## Analyze My Fit
+
+From Matching, Agent Mode, Daily dashboard, Saved or Applications choose
+**Analyze My Fit**. Alternatively paste a vacancy on the analysis page.
+Prepare a local evidence preview and compare cited requirements with your
+reviewed profile. Local rules are selected initially. Cloud analysis needs
+an explicit request review and approval. Document generation stays local.
+
+```powershell
+uv sync --locked --all-extras
+uv run --locked --all-extras streamlit run app.py
+```
+
+See [Phase 10B](PHASE10B.md) for the optional provider setup and walkthrough.
+The [comparison](BENCHMARK10B.md) explains where the models overstated fit
+and why the default ranking is unchanged.
 
 ## Model evaluation
 
-Production search, matching and application preparation remain local. Open
+Search planning and fit default to local operation. Matching and draft
+generation stay local even with an authorized cloud planner. Open
 **AI evaluation** for a synthetic comparison or use the offline CLI below.
 Mock replays labels to exercise the harness. Rules is the deterministic control.
 

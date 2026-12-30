@@ -69,6 +69,9 @@ def preferences(journal):
 
 
 def actions(journal, j, stack=()):
+    from .fit_ui import link
+
+    link(j, "dashboard" + j.job_id)
     key = j.job_id
     a, b, c = st.columns(3)
     action = a.selectbox("Feedback", [x for x in ACTIONS if x != "Applied"], key="fb" + key)
@@ -140,6 +143,9 @@ def tracker(journal, rows):
     if j.application_url:
         st.link_button("Recorded posting", str(j.application_url))
     st.button("Prepare document", on_click=navigate, args=("Application Preparation", j))
+    from .fit_ui import link
+
+    link(j, "tracker" + key)
     with st.form(f"update-{st.session_state.get('revision9', 0)}-{r['seq']}"):
         options = (
             ["Keep applied and update notes"] + list(STATES)

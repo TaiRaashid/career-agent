@@ -20,6 +20,7 @@ from .intent import SearchIntent, normal, ranked
 from .local_model import Action, Planner, Settings
 from .matching import Match, Results
 from .models import Job, SearchResults
+from .planning import PublicPlanner
 from .profile import Profile
 
 
@@ -217,13 +218,18 @@ class Workflow:
                     seconds=int(s.deadline - monotonic()),
                 ),
             )
-            attempt = {"method": method, "tokens": None, "action": None}
+            public = isinstance(self.planner, PublicPlanner)
+            attempt = {
+                "method": self.planner.model if public else method,
+                "tokens": None,
+                "action": None,
+            }
             s.attempts.append(attempt)
             start = monotonic()
             try:
                 args = (
                     s.goal,
-                    feedback if isinstance(self.planner, Planner) else s.strategy,
+                    feedback if public or isinstance(self.planner, Planner) else s.strategy,
                     len(s.shortlist),
                 )
                 kwargs = (
@@ -251,6 +257,8 @@ class Workflow:
                 s.issue("invalid structured action")
             except Exception:
                 s.issue("model unavailable")
+                if public and self.planner.warning:
+                    s.errors.append("Cloud planner: " + self.planner.warning)
             finally:
                 attempt["ms"] = round(1000 * (monotonic() - start))
         return None
@@ -288,6 +296,8 @@ class Workflow:
                     phrases = [seed, *extras]
                 else:
                     phrases = [seed]
+                if isinstance(self.planner, PublicPlanner):
+                    phrases = [seed, *self.planner.extra, *phrases]
                 self.plan = list(dict.fromkeys(x.lower() for x in phrases))[:12]
                 self.search(0)
             else:
