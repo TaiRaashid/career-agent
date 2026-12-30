@@ -1,4 +1,20 @@
-# CareerAgent | Phase 9
+# CareerAgent | Phase 10A
+
+## Model evaluation
+
+Production search, matching and application preparation remain local. Open
+**AI evaluation** for a synthetic comparison or use the offline CLI below.
+Mock replays labels to exercise the harness. Rules is the deterministic control.
+
+```powershell
+uv run --locked python -m career_agent.llm run --split dev
+uv run --locked python -m career_agent.llm run --split holdout
+```
+
+See [Phase 10A](PHASE10A.md) for opt-in Groq, Google and Ollama evaluation,
+budgets and privacy. [Measured results](BENCHMARK10A.md) include a valid
+citation accompanying an unsupported factual claim. All real drafts still
+go through the Phase 8 evidence checks and user review.
 
 ## Daily job search
 

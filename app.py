@@ -27,9 +27,15 @@ page = st.sidebar.radio(
         "Daily dashboard",
         "Preferences",
         "Applications",
+        "AI evaluation",
     ],
     key="navigation",
 )
+if page == "AI evaluation":
+    from career_agent.llm.ui import render
+
+    render()
+    st.stop()
 if page in ("Daily dashboard", "Preferences", "Applications"):
     from career_agent.dashboard import render
 

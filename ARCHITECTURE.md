@@ -1,5 +1,32 @@
 # Discovery and indexing
 
+## Phase 10A model evaluation
+
+```mermaid
+flowchart TD
+    CLI[CLI or evaluation page] --> Synthetic[Built-in synthetic tasks]
+    Synthetic --> Request[Typed messages and task schema]
+    Request --> Policy{Explicit provider and privacy policy}
+    Policy --> Offline[Rules or mock]
+    Policy --> Local[Loopback Ollama]
+    Policy -->|Cloud opt-in| Reserve[Atomic quota reservation]
+    Policy --> Deny[Sanitized failure]
+    Reserve --> API[Fixed Groq or Google endpoint]
+    API --> Ledger[(Usage and cooldowns)]
+    Local --> Ledger
+    API --> Validate[Local JSON and Pydantic validation]
+    Local --> Validate
+    Offline --> Validate
+    Validate --> Score[Independent labels and claim flags]
+    Score --> Report[Sanitized metrics and human review]
+```
+
+Only the model adapter handles credentials. A reviewed redacted request can
+be bound to a specific payload via the library API. The user interfaces never
+construct one. A planning prediction is data and has no execution authority.
+No path from this benchmark to the live agent, evidence store, job data or
+draft approval exists. The production LangChain adapter remains independent.
+
 ## Phase 9 discovery and personal journal
 
 ```mermaid

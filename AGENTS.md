@@ -1,5 +1,14 @@
 # CareerAgent development guide
 
+Read PHASE10A.md and BENCHMARK10A.md for optional model experiments.
+Keep production inference local. The llm sandbox accepts built-in synthetic
+fixtures from its CLI and UI. Never connect a cloud endpoint to a private
+store, an agent tool or application generation. Require explicit model
+selection and opt-in. Never print keys, request headers, raw provider
+errors or prompts. Reserve each attempt before dispatch. No model fallback
+in quality tests. Preserve the held-out labels. Use HTTPX MockTransport
+and temporary ledgers for tests. Live requests require separate authorization.
+
 Read PHASE9.md and BENCHMARK9.md before changing discovery or personalization.
 Never run tests against personal stores or the user's job index. Isolate CAREER_DB
 and use temporary Journal instances. Keep first discovery distinct from publication.
@@ -44,7 +53,7 @@ provider contracts or permissions. Keep the eight current tool names compatible.
   Live mode uses company boards. Refresh is the explicit durable ingestion step.
 - Never substitute fictional jobs, submit applications, automate LinkedIn or Indeed,
   integrate Globe Hiring, or transmit profiles, secrets or resumes as search text.
-  Keep local ranking independent of discovery. No hosted inference or retrieval.
+  Keep local ranking independent of discovery. No hosted production inference or retrieval.
 - Use official documented APIs and provider attribution. Retain remote feed URLs,
   expiration checks and request cooldowns. Treat every remote field as untrusted.
 - No arbitrary URL fetching. Page access requires operator review, exact URL
