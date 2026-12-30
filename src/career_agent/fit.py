@@ -160,6 +160,15 @@ def shortlist(lib, items, mode="hybrid"):
         found, actual = retrieve(lib, query, mode, limit=4)
         if actual == "bm25":
             used = mode = actual
+            # Preserve exact hits first. Fill spare slots when vectors are unavailable.
+            terms = " ".join(
+                t for pattern, _, t in RELATED if re.search(pattern, item.text, re.I)
+            )
+            if terms and len(found) < 4:
+                extra, _ = retrieve(lib, terms, "bm25", limit=4)
+                seen = {h.eid for h in found}
+                found.extend(h for h in extra if h.eid not in seen)
+                found = found[:4]
         for hit in found:
             if hit.status == "verified" and not SENSITIVE.search(hit.body):
                 hits.setdefault(hit.eid, hit)
@@ -280,13 +289,25 @@ def packet(
 
 
 RELATED = [
-    (r"background|asynchronous|distributed|fault.toleran", r"queue|retry|offline"),
-    (r"intermittent|connectivity", r"sync|offline"),
-    (r"reporting|business intelligence", r"analytics|dashboard"),
-    (r"frontend|front.end", r"react|vue|angular"),
-    (r"postgres|mysql", r"sqlite|relational"),
-    (r"container|kubernetes", r"docker"),
-    (r"ai application|language model", r"\brag\b|retrieval.augmented"),
+    (
+        r"background|asynchronous|distributed|fault.toleran",
+        r"queue|retry|offline",
+        "queue queues retry retries offline",
+    ),
+    (r"intermittent|connectivity", r"sync|offline", "sync synchronization offline"),
+    (
+        r"reporting|business intelligence",
+        r"analytics|dashboard",
+        "analytics dashboard dashboards",
+    ),
+    (r"frontend|front.end", r"react|vue|angular", "react vue angular"),
+    (r"postgres|mysql", r"sqlite|relational", "sqlite relational"),
+    (r"container|kubernetes", r"docker", "docker"),
+    (
+        r"ai application|language model",
+        r"\brag\b|retrieval.augmented",
+        "rag retrieval augmented",
+    ),
 ]
 EXPLAIN = {
     "direct": "Reviewed evidence explicitly mentions the requested technology.",
@@ -328,7 +349,7 @@ def assess_line(item, hits, judgment=None):
                 proof.append(h)
                 supported.update(overlap)
         elif (
-            any(re.search(a, text, re.I) and re.search(b, h.body, re.I) for a, b in RELATED)
+            any(re.search(a, text, re.I) and re.search(b, h.body, re.I) for a, b, _ in RELATED)
             and not NEG.search(h.body)
             and not UNCERTAIN.search(h.body)
         ):

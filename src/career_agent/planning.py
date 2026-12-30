@@ -7,12 +7,12 @@ from contextlib import closing
 import httpx
 
 from .evidence import ROOT
-from .llm.base import GOOGLE, GROQ, Message, Request
+from .llm.base import CLOUD_CHOICES, GROQ, Message, Request
 from .llm.quotas import Ledger
 from .llm.router import Router, configured
 from .local_model import Action
 
-CLOUD = [GROQ[2], GROQ[0], GROQ[1], GOOGLE[1], GOOGLE[0]]
+CLOUD = list(CLOUD_CHOICES)
 
 
 class PublicPlanner:

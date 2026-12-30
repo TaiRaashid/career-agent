@@ -10,14 +10,18 @@ from langsmith import tracing_context
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .llm.base import LOCAL
+from .llm.local import DEFAULT_MODEL, local_tags
+from .llm.local import endpoint as local_endpoint
+
 _GATE = Lock()
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CAREER_AGENT_")
-    model: str = Field("qwen3.5:2b", pattern=r"^[\w./:-]+$")
+    model: str = Field(LOCAL, pattern=r"^[\w./:-]+$")
     endpoint: str = Field(
-        "http://127.0.0.1:11434", pattern=r"^http://(localhost|127\.0\.0\.1):\d{1,5}$"
+        local_endpoint(), pattern=r"^http://(localhost|127\.0\.0\.1):\d{1,5}$"
     )
     temperature: float = Field(0.1, ge=0, le=1)
     method: Literal["schema", "native", "hybrid"] = "schema"
@@ -49,7 +53,7 @@ class Planner:
         self.llm = ChatOllama(
             model=config.model,
             base_url=config.endpoint,
-            reasoning=False,
+            reasoning=False if config.model == DEFAULT_MODEL else None,
             temperature=config.temperature,
             num_ctx=config.context,
             num_predict=config.output,
@@ -65,12 +69,7 @@ class Planner:
             async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
                 r = await client.get(self.config.endpoint + "/api/tags")
                 r.raise_for_status()
-                return any(
-                    m["name"] == self.config.model
-                    and "cloud" not in m["name"].lower()
-                    and not m.get("remote_host")
-                    for m in r.json()["models"]
-                )
+                return self.config.model in local_tags(r.json())
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
             return False
 

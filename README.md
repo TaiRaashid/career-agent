@@ -1,4 +1,54 @@
-# CareerAgent | Phase 10B
+# CareerAgent
+
+Created by Raashid Tai · [Architecture](ARCHITECTURE.md) · [Evaluation](BENCHMARK10B.md)
+
+CareerAgent searches employer boards, compares openings with your experience
+and shows the passages behind each assessment. Review a draft before exporting
+it and submit applications yourself. The app runs locally. Optional cloud
+analysis requires explicit approval.
+
+## Try a job match in one command
+
+From a checkout with Python 3.12 and uv, run
+
+```sh
+uv run --locked --extra ui streamlit run demo.py --server.address 127.0.0.1 --browser.gatherUsageStats false
+```
+
+The first run downloads dependencies. The example uses fictional data,
+in-memory SQLite, BM25 and the same fit rules as the full app.
+No signup, key, job refresh, model download or personal resume is required.
+Make AWS mandatory, then add AWS deployment evidence. Watch the recommendation
+change and check which sentence supports it. The optional comparison button
+runs the same example through local Ollama, showing model proposals alongside
+the validated result. A failed model call is labelled.
+
+## Use an installed Ollama model
+
+Run this read-only check to list local tags. It exits with a message if
+the configured model is missing. It never pulls weights or sends prompts.
+
+```sh
+uv run --locked python -m career_agent.llm.local
+```
+
+Copy an exact installed tag into your private `.env` as `CAREER_AGENT_MODEL`.
+For a nonstandard port, set `CAREER_AGENT_ENDPOINT=http://127.0.0.1:11500`.
+Use only an Ollama server you control. Restart the process after changes.
+The default remains `qwen3.5:2b` on port 11434. Check that the model can
+return structured JSON using the fictional demo before working with personal
+evidence. Native tool calling also needs support from the model.
+
+```sh
+uv run --locked --env-file .env python -m career_agent.llm.local
+uv run --locked --extra ui --env-file .env streamlit run demo.py --server.address 127.0.0.1 --browser.gatherUsageStats false
+uv run --locked --all-extras --env-file .env streamlit run app.py --server.address 127.0.0.1
+```
+
+For the full workflow, use **Analyze My Fit** with a pasted posting or run
+`uv run --locked career-ingest` to fetch configured public boards.
+Each user supplies their own optional cloud keys. Never commit credentials,
+personal stores or resumes. See [Contributing](CONTRIBUTING.md) for extension points.
 
 ## Analyze My Fit
 

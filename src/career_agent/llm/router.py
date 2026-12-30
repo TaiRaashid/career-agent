@@ -10,11 +10,12 @@ import httpx
 from pydantic import TypeAdapter
 
 from .base import LOCAL, MODELS, Mode, Request, Result
+from .local import DEFAULT_MODEL, endpoint, local_tags
 
 ROOTS = {
     "groq": "https://api.groq.com/openai/v1",
     "google": "https://generativelanguage.googleapis.com/v1beta",
-    "ollama": "http://127.0.0.1:11434/api",
+    "ollama": endpoint() + "/api",
 }
 KEYS = {"groq": "GROQ_API_KEY", "google": "GEMINI_API_KEY"}
 
@@ -75,7 +76,7 @@ def payload(req):
         model=model,
         messages=messages,
         stream=False,
-        think=False,
+        **({"think": False} if model == DEFAULT_MODEL else {}),
         format=schema,
         options=dict(temperature=req.temperature, num_predict=req.output, num_ctx=4096),
     )
@@ -203,11 +204,7 @@ class Router:
                     if "generateContent" in x.get("supportedGenerationMethods", [])
                 ]
             else:
-                names = [
-                    x["name"]
-                    for x in data["models"]
-                    if not x.get("remote_host") and not x.get("remote_model")
-                ]
+                names = local_tags(data)
                 self.installed = LOCAL in names
             return [n for n in names if MODELS.get(n) == provider], ""
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):

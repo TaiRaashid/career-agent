@@ -12,7 +12,7 @@ import streamlit as st
 from . import fit, matching, storage
 from .dashboard import navigate
 from .evidence import ROOT
-from .llm.base import GOOGLE, GROQ, LOCAL, MODELS
+from .llm.base import CLOUD_CHOICES, LOCAL, MODELS
 from .llm.quotas import Ledger
 from .llm.router import Router, payload
 from .models import Job, JobSummary
@@ -144,7 +144,7 @@ def render():
         state.pop("fit_result", None)
         st.info("Open a result, select indexed IDs or paste a job description.")
         return
-    models = ["rules", LOCAL, GROQ[2], GROQ[0], GOOGLE[1], GROQ[1], GOOGLE[0]]
+    models = ["rules", LOCAL, *CLOUD_CHOICES]
     extraction = st.selectbox("Requirement extraction", models)
     analysis = st.selectbox("Detailed fit analysis", models)
     cloud = any(MODELS[m] in ("groq", "google") for m in [extraction, analysis])

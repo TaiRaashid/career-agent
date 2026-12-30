@@ -1,10 +1,12 @@
-"""Fixed model inventory and typed inference contracts."""
+"""Configurable local model, curated cloud inventory and typed inference contracts."""
 
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-LOCAL = "qwen3.5:2b"
+from .local import local_model
+
+LOCAL = local_model()
 GROQ = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")
 GOOGLE = (
     "gemini-3.1-flash-lite",
@@ -13,6 +15,9 @@ GOOGLE = (
     "gemma-4-26b-a4b-it",
     "gemini-3.8-flash",
 )
+if LOCAL in (*GROQ, *GOOGLE):
+    raise ValueError("CAREER_AGENT_MODEL conflicts with a cloud ID. Use a local alias.")
+CLOUD_CHOICES = (GROQ[2], GROQ[0], GROQ[1], GOOGLE[1], GOOGLE[0])
 MODELS = {
     LOCAL: "ollama",
     **dict.fromkeys(GROQ, "groq"),

@@ -267,3 +267,16 @@ def test_ui_consent_and_local_report(monkeypatch, tmp_path):
     assert not app.button[1].disabled
     app.text_area[0].set_value("SQL required.").run()
     assert len(app.button) == 1 and not app.exception
+
+
+def test_no_encoder_preserves_transferable_evidence():
+    lib = fit.Library()
+    try:
+        lib.put(Evidence(original="Implemented SQLite offline queues.", status="verified"))
+        items = fit.lines("Reliable background processing required.")
+        hits, mode = fit.shortlist(lib, items)
+        assert mode == "bm25"
+        assert fit.assess_line(items[0], hits).relation == "transferable"
+        assert fit.assess_line(fit.lines("AWS required.")[0], hits).relation == "missing"
+    finally:
+        lib.db.close()

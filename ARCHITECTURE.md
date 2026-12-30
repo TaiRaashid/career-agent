@@ -407,3 +407,24 @@ relevance means a software title cue, confirmed India or worldwide eligibility
 and a posted_at within seven days. No resume enters analytics. Potential remote
 is an inference kept separate from confirmed remote and unknown geography.
 A remote flag alone never proves an applicant can work from India.
+
+## Local model selection and the standalone demo
+
+The model registry reads CAREER_AGENT_MODEL at startup. The HTTP router and
+the LangChain adapter use CAREER_AGENT_ENDPOINT with loopback HTTP only.
+Both filter the Ollama catalog for remote markers before dispatch. A trusted
+local server is required because these checks rely on its metadata. The
+router rejects collisions between local tags and configured cloud IDs.
+Use a different local alias when needed. Custom models use their own reasoning
+defaults. Test JSON schema support and latency before using a new model.
+
+The standalone demo uses fictional inputs and in-memory evidence and usage
+stores. It calls the fit module directly without opening the job index.
+Only an explicit comparison invokes Ollama, with LOCAL_ONLY enforced.
+It demonstrates evidence assessment independently of job search or planning.
+
+Without embeddings, fit retrieval keeps the original BM25 hits first and
+uses spare slots for terms from the same relationship rules used in assessment.
+For example, a background processing requirement can retrieve offline queue
+evidence. This adds candidates for review without promoting a related skill
+to a direct match. Four hits per requirement remain the upper bound.
