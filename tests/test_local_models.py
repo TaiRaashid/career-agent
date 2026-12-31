@@ -94,6 +94,7 @@ def test_interactive_example(tmp_path, monkeypatch):
     example = Path(__file__).resolve().parents[1] / "demo.py"
     ui = app.AppTest.from_file(str(example), default_timeout=20).run()
     assert not ui.exception
+    ui.radio[0].set_value("Try a fictional example").run()
     assert ui.subheader[2].value == "Worth applying"
     ui.toggle[0].set_value(True).run()
     assert ui.subheader[2].value == "Stretch opportunity"
@@ -112,3 +113,23 @@ def test_custom_local_chat(monkeypatch):
     assert planner.llm.model == "lab/large:8b"
     assert planner.llm.base_url == "http://localhost:11500"
     assert planner.llm.reasoning is None
+
+
+def test_quick_check_uses_only_current_input():
+    from pathlib import Path
+
+    app = pytest.importorskip("streamlit.testing.v1")
+    ui = app.AppTest.from_file(
+        str(Path(__file__).resolve().parents[1] / "demo.py"), default_timeout=20
+    ).run()
+    ui.text_area[0].input("Python required.\nAWS preferred.").run()
+    assert not ui.subheader
+    ui.text_area[1].input("Built a Python API.").run()
+    assert not ui.exception and not ui.button
+    assert any("1 of 1" in m.value for m in ui.markdown)
+    assert any("Built a Python API." in m.value for m in ui.text)
+    ui.radio[0].set_value("Try a fictional example").run()
+    ui.checkbox[0].uncheck()
+    ui.checkbox[1].uncheck().run()
+    assert not ui.exception and not ui.button and len(ui.subheader) == 2
+    assert any("Without evidence" in i.value for i in ui.info)

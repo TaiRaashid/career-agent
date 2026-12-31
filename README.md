@@ -15,13 +15,15 @@ From a checkout with Python 3.12 and uv, run
 uv run --locked --extra ui streamlit run demo.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
-The first run downloads dependencies. The example uses fictional data,
-in-memory SQLite, BM25 and the same fit rules as the full app.
-No signup, key, job refresh, model download or personal resume is required.
-Make AWS mandatory, then add AWS deployment evidence. Watch the recommendation
-change and check which sentence supports it. The optional comparison button
-runs the same example through local Ollama, showing model proposals alongside
-the validated result. A failed model call is labelled.
+The first run downloads dependencies. Paste the requirements from one opening
+and a few truthful resume bullets. This quick check runs in memory on the
+Streamlit server with local rules and BM25. It calls no AI service and
+reads no personal database. Use your own machine for private text.
+
+Choose **Try a fictional example** to explore without sharing a resume.
+Change AWS from preferred to mandatory and add an AWS example to see which
+evidence changes the recommendation. Only this fictional mode offers an
+optional local Ollama comparison. Open Technical details for raw suggestions.
 
 ## Use an installed Ollama model
 
