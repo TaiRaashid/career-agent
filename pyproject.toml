@@ -19,6 +19,7 @@ dependencies = [
 career-discover = "career_agent.expand:main"
 career-stats = "career_agent.stats:main"
 career-agent = "career_agent.server:main"
+career-ui = "career_agent.web:main"
 career-ingest = "career_agent.ingest:main"
 
 [project.optional-dependencies]
@@ -43,6 +44,10 @@ embeddings = [
 preparation = [
     "career-agent[agent]",
     "python-docx>=1.2.0",
+]
+web = [
+    "fastapi>=0.170.9",
+    "uvicorn>=0.58.0",
 ]
 
 [build-system]

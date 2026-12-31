@@ -7,7 +7,57 @@ and shows the passages behind each assessment. Review a draft before exporting
 it and submit applications yourself. The app runs locally. Optional cloud
 analysis requires explicit approval.
 
-## Try a job match in one command
+## Start the local web workspace
+
+Use Python 3.12, uv and Node.js 22.12+ with npm. From the repository root,
+build the React interface once, then start the Python app.
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+uv run --locked --extra web career-ui
+```
+
+Open [127.0.0.1:8000](http://127.0.0.1:8000). For later launches repeat
+only the last command. Rebuild after pulling web changes. Use a private
+computer and keep the server on loopback. It has no login.
+
+1. In **Fit check**, paste a job description and your experience or upload
+   a text PDF or DOCX up to 5 MB. Review the extracted text before continuing.
+   Each nonempty line is treated as your assertion for this check only.
+2. Choose **Local rules** and **Analyze fit**. Inspect the cited examples
+   and the first unsupported requirement. Missing evidence may mean a gap
+   in the supplied text or a missed match. Check eligibility yourself.
+3. For **Find jobs**, populate an empty index from configured public sources
+   with `uv run --locked --extra web career-ingest` in the same directory.
+   Refresh the tab before entering personal data. Search, shortlist and
+   open a role, then choose **Use in fit check**. Verify it on the employer site.
+
+The index persists locally. Reloading clears your shortlist, inputs and results.
+The web workspace does not submit applications. Use the full Streamlit app
+below for Agent Mode, saved evidence, application drafting and tracking.
+
+### Use your own model
+
+Local rules need no key or model download. For Ollama, set
+`CAREER_AGENT_MODEL` to an installed local tag in a private, ignored `.env`
+file and run `uv run --locked --extra web --env-file .env career-ui`.
+The default tag is `qwen3.5:2b`. Model compatibility varies.
+
+For optional cloud review add your own `GROQ_API_KEY` or `GEMINI_API_KEY`
+to that file and start with the additional flag.
+
+```sh
+uv run --locked --extra web --env-file .env career-ui --allow-cloud
+```
+
+Choose a configured model under **Review with**. Inspect both request bodies.
+Remove private text by editing your inputs and previewing again. **Approve
+and send once** allows up to two requests to that provider. Redaction may
+miss identifiers. Your provider's pricing, quota and retention terms apply.
+Loading credentials alone sends no requests. Never share your .env file.
+
+## Lightweight Streamlit quick check
 
 From a checkout with Python 3.12 and uv, run
 

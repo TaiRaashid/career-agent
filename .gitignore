@@ -65,3 +65,6 @@ models/
 application.md
 drafts/
 evidence/
+
+# Local Vite build
+/src/career_agent/static/

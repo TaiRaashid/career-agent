@@ -428,3 +428,27 @@ uses spare slots for terms from the same relationship rules used in assessment.
 For example, a background processing requirement can retrieve offline queue
 evidence. This adds candidates for review without promoting a related skill
 to a direct match. Four hits per requirement remain the upper bound.
+
+## Single-user web workspace
+
+The Vite build in `web/` produces local assets in `src/career_agent/static/`.
+The `career-ui` command serves them and the FastAPI routes on one loopback
+port. The browser calls the existing storage and fit services through Python.
+The UI has no direct access to credentials or model endpoints. MCP and
+Streamlit remain independent entry points.
+
+The API checks host, origin and a custom request header for writes and
+analysis. These browser protections do not authenticate local processes.
+Do not expose this server on a LAN or use it on a shared host. Uploads go
+through the existing parser. A temporary in-memory evidence library supports
+each match. Submitted lines are treated as user assertions for retrieval
+and never become verified entries in the persistent library.
+
+Cloud dispatch requires the server flag, a configured provider, selection
+in the UI and approval. The preview returns provider request bodies without
+headers. The server retains only a random token, a digest of inputs and
+outgoing bodies, and an expiry. The token expires after five minutes and
+is consumed once. The server rebuilds the packet and checks the digest
+before invoking the existing approved router and persistent quota ledger.
+The ledger records usage metadata. Reloading clears browser state, and
+cannot retract data already sent to a provider.
