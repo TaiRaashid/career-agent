@@ -105,7 +105,36 @@ def classify(text, category):
             return kind
     if category == "responsibility":
         return "responsibility"
-    return "skill" if skills(text) else "ambiguous"
+    return "skill" if capabilities(text) else "ambiguous"
+
+
+BACKGROUND = re.compile(
+    r"^(?:at [^,]+, we|we (?:use|are building|build|help|offer|provide|believe)\b|"
+    r"we['’]re (?:building|looking for)\b|our (?:company|mission|product|team|platform)\b|"
+    r"build .{1,60} people can (?:use|put to work)|curiosity about|about (?:us|the company))",
+    re.I,
+)
+SPECIAL = {
+    "LLM": r"\blanguage models?\b",
+    "retrieval": r"\b(?:retrieval|RAG)\b",
+    "tool calling": r"\b(?:tool|function)[ -]calling\b",
+    "structured outputs": r"\bstructured outputs?\b",
+    "AI agents": r"\b(?:AI agents?|agentic workflows?)\b",
+}
+ACTION = re.compile(
+    r"\b(?:built|developed|created|implemented|designed|maintained|deployed|integrated|"
+    r"used|tested|automated|debugged|wrote|optimized|delivered|engineered|shipped|"
+    r"managed|configured|programmed|contributed|migrated|trained|evaluated)\b",
+    re.I,
+)
+
+
+def capabilities(text):
+    tags = set(skills(text))
+    tags.update(k for k, pattern in SPECIAL.items() if re.search(pattern, text, re.I))
+    if len(tags) > 1 or re.search(r"ai.assisted|ai coding tools", text, re.I):
+        tags.discard("AI")
+    return tags
 
 
 def lines(description):
@@ -113,6 +142,10 @@ def lines(description):
     for i, (category, text) in enumerate(passages(description), 1):
         if INJECT.search(text) or text not in description or not re.search(r"\w", text):
             continue
+        if BACKGROUND.search(text) and category not in ("mandatory", "preferred"):
+            continue
+        if re.search(r"\b(?:is useful|would be helpful|a bonus)\b", text, re.I):
+            category = "preferred"
         priority = "unspecified" if category == "responsibility" else category
         rows.append(Line(line=i, text=text, kind=classify(text, category), priority=priority))
     return rows
@@ -326,9 +359,15 @@ QUESTIONS = {
 }
 
 
-def assess_line(item, hits, judgment=None):
+def assess_line(item, hits, judgment=None, *, local_index=None):
     text = item.text
-    wanted = set(skills(text))
+    wanted = capabilities(text)
+    alternatives = (
+        len(wanted) >= 2
+        and re.search(r"\bor\b", text, re.I)
+        and not re.search(r"\band\b", text, re.I)
+    )
+    demonstrated = set()
     proof = []
     negative = []
     related = []
@@ -336,10 +375,13 @@ def assess_line(item, hits, judgment=None):
     uncertain = []
     warnings = []
     focus = "clarify"
-    for h in hits:
+    records = (
+        local_index if local_index is not None else ((h, capabilities(h.body)) for h in hits)
+    )
+    for h, tags in records:
         if h.status != "verified" or INJECT.search(h.body):
             continue
-        overlap = wanted.intersection(skills(h.body))
+        overlap = wanted.intersection(tags)
         if overlap:
             if NEG.search(h.body):
                 negative.append(h)
@@ -348,12 +390,17 @@ def assess_line(item, hits, judgment=None):
             else:
                 proof.append(h)
                 supported.update(overlap)
+                if ACTION.search(h.body):
+                    demonstrated.update(overlap)
         elif (
             any(re.search(a, text, re.I) and re.search(b, h.body, re.I) for a, b, _ in RELATED)
             and not NEG.search(h.body)
             and not UNCERTAIN.search(h.body)
         ):
             related.append(h)
+    missing = wanted - supported
+    if alternatives and demonstrated:
+        missing = set()
     if SENSITIVE.search(text) or YEARS.search(text):
         relation = "review"
         proof = []
@@ -374,7 +421,12 @@ def assess_line(item, hits, judgment=None):
         )
         relation = (
             "direct"
-            if wanted == supported and not qualified and item.kind == "skill"
+            if not missing
+            and not qualified
+            and item.kind == "skill"
+            and (
+                local_index is None or demonstrated and (alternatives or demonstrated == wanted)
+            )
             else "partial"
         )
     elif uncertain:
@@ -405,18 +457,38 @@ def assess_line(item, hits, judgment=None):
             elif judgment.relation != relation or (
                 relation == "direct"
                 and not wanted.issubset(
-                    {tag for h in refs if h in proof for tag in skills(h.body)}
+                    {tag for h in refs if h in proof for tag in capabilities(h.body)}
                 )
             ):
                 warnings.append("Uncorroborated model classification withheld")
             focus = judgment.focus
+    if relation == "direct" and alternatives:
+        why = (
+            "The posting accepts alternatives. The example covers "
+            + ", ".join(sorted(demonstrated or supported))
+            + "."
+        )
+    elif relation == "partial" and supported - demonstrated and local_index is not None:
+        why = (
+            "Listed skills alone do not show how you used them. Add a concrete example for "
+            + ", ".join(sorted(supported - demonstrated))
+            + "."
+        )
+    elif relation == "partial" and demonstrated and local_index is not None:
+        why = "Your example shows " + ", ".join(sorted(demonstrated)) + "."
+        if not missing:
+            why += " Describe how you used it for the specific task in this posting."
+    elif relation == "review" and item.kind == "student":
+        why = "Confirm your enrollment status and the dates required by the employer."
+    elif relation == "direct" and local_index is not None:
+        why = "Your example describes work using " + ", ".join(sorted(demonstrated)) + "."
     if focus == "clarify" and relation in ("direct", "partial", "transferable"):
         focus = "design"
     topic = ", ".join(sorted(wanted)) or text[:100]
-    if supported and proof:
+    if supported and proof and local_index is None:
         why += " Explicit mentions: " + ", ".join(sorted(supported)) + "."
-    if wanted - supported and relation in ("partial", "missing", "transferable"):
-        why += " Check: " + ", ".join(sorted(wanted - supported)) + "."
+    if missing and relation in ("partial", "missing", "transferable"):
+        why += " Check: " + ", ".join(sorted(missing)) + "."
     if relation == "transferable":
         why += (
             " Compare the cited work with the employer's context before claiming equivalence."
@@ -491,7 +563,7 @@ def conflicts(job, rows, profile, prefs):
     return list(dict.fromkeys(result))
 
 
-def resolve(p, profile, prefs, results):
+def resolve(p, profile, prefs, results, *, local_index=None):
     report = Report(
         origin=p.origin,
         job_id=p.job.job_id if p.origin == "indexed" else None,
@@ -545,7 +617,7 @@ def resolve(p, profile, prefs, results):
                 re.I,
             ):
                 continue
-        finding = assess_line(row, p.hits, judged.get(row.line))
+        finding = assess_line(row, p.hits, judged.get(row.line), local_index=local_index)
         if suggestion:
             finding.model_proposal += f" · {suggestion.kind} / {suggestion.priority}"
         report.findings.append(finding)
@@ -585,11 +657,13 @@ def resolve(p, profile, prefs, results):
     return report
 
 
-async def analyze(packets, profile, prefs, router, consent=None):
+async def analyze(packets, profile, prefs, router, consent=None, *, local_index=None):
     from time import monotonic
 
     from .llm.router import approval
 
+    if local_index is not None and len(packets) != 1:
+        raise ValueError("Local evidence applies to one job only")
     if not 1 <= len(packets) <= 5 or len({p.job.job_id for p in packets}) != len(packets):
         raise ValueError("Select one to five distinct jobs")
     if any(len(p.requests) > 2 for p in packets):
@@ -603,7 +677,7 @@ async def analyze(packets, profile, prefs, router, consent=None):
         results = []
         for req in p.requests:
             results.append(await router.run(req, reviewed=approval(req)))
-        report = resolve(p, profile, prefs, results)
+        report = resolve(p, profile, prefs, results, local_index=local_index)
         report.elapsed = round(monotonic() - start, 3)
         reports.append(report)
     return reports

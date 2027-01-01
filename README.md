@@ -7,6 +7,20 @@ and shows the passages behind each assessment. Review a draft before exporting
 it and submit applications yourself. The app runs locally. Optional cloud
 analysis requires explicit approval.
 
+## What to try first
+
+Open **For you** and paste a resume or upload a text PDF or DOCX. Choose **Review
+profile**, correct the skills, roles, locations and career level, then **Find jobs
+for me**. The app looks for shared skills in the local index and returns up to
+three distinct openings. **Why this job?** opens a local evidence review.
+Use **Edit inputs** to change the comparison or preview a model request.
+If your index is empty, run `uv run --locked --extra web career-ingest` from
+the repository root, then choose **Recheck index**. This contacts configured
+public sources. You can also go straight to **Fit check** with a pasted posting.
+
+[Requirements](docs/REQUIREMENTS.md) · [System design](docs/SYSTEM_DESIGN.md) ·
+[Reproducible portfolio demo and limitations](docs/PORTFOLIO_DEMO.md)
+
 ## Start the local web workspace
 
 Use Python 3.12, uv and Node.js 22.12+ with npm. From the repository root,

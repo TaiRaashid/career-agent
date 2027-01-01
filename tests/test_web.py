@@ -120,3 +120,101 @@ def test_cloud_requires_single_use_preview(send, monkeypatch):
     assert send(data=approved).status_code == 200
     assert send(data=approved).status_code == 409
     assert calls == [GROQ[0]] * 2
+
+
+@pytest.mark.parametrize(
+    ("description", "experience", "relation", "priority"),
+    [
+        ("We use AI coding tools daily.", "AI-assisted development", None, None),
+        (
+            "Build LLM features with retrieval and tool calling.",
+            "AI-assisted development",
+            "missing",
+            None,
+        ),
+        (
+            "React or Next.js experience is useful.",
+            "Built a React dashboard.",
+            "direct",
+            "preferred",
+        ),
+        ("Python and PostgreSQL required.", "Built a Python API.", "partial", "mandatory"),
+        ("Must be enrolled.", "Built a Python API.", "review", "mandatory"),
+        (
+            "AI features using language models, retrieval, structured outputs "
+            "and tool calling.",
+            "AI-assisted development",
+            "missing",
+            None,
+        ),
+        ("Python required.", "Skills: Python", "partial", "mandatory"),
+    ],
+)
+def test_portfolio_cases(send, description, experience, relation, priority):
+    rows = send(data=dict(description=description, experience=experience)).json()["findings"]
+    if not relation:
+        assert rows == []
+        return
+    assert rows[0]["relation"] == relation
+    if priority:
+        assert rows[0]["requirement"]["priority"] == priority
+    if relation == "direct":
+        assert rows[0]["evidence"][0]["body"] == experience
+        assert "Check: Next.js" not in rows[0]["explanation"]
+
+
+def test_late_evidence_survives_preview(send, monkeypatch):
+    async def unavailable(self, provider):
+        return [], "unavailable"
+
+    monkeypatch.setattr(web.Router, "available", unavailable)
+    skills = ["Python", "Java", "Docker", "AWS", "React", "Linux", "Git", "Node.js"]
+    description = "\n".join(f"{s} required." for s in skills)
+    last = "Implemented an Express API in Node.js."
+    experience = "\n".join([f"Used {s}." for s in skills[:-1]] + [last])
+    response = send(data=dict(description=description, experience=experience, model=LOCAL))
+    row = response.json()["findings"][-1]
+    assert row["relation"] == "direct"
+    assert row["evidence"][0]["body"] == last
+
+
+def test_review_and_shortlist(send):
+    text = "Built a Python service."
+    extracted = send("profile", {"experience": text}).json()
+    assert extracted["skills"] == ["Python"]
+    query = dict(
+        experience=text,
+        skills=extracted["skills"],
+        roles=["Backend"],
+        locations=["India"],
+        level="intern",
+    )
+    assert send("shortlist", query).json()["matches"] == []
+    jobs = [
+        Job(
+            job_id=f"lever:zoox:{i}",
+            company=f"Company {i}",
+            source="lever",
+            title=title,
+            location=place,
+            description=desc,
+        )
+        for i, (title, place, desc) in enumerate(
+            [
+                ("Backend Intern", "United States", "Python required."),
+                ("Senior Backend Intern", "India", "Python required."),
+                ("Backend Intern", "India", "Python is not used."),
+                ("Backend Intern", "India", "Java required."),
+                *[("Backend Intern", "India", "Python preferred.")] * 4,
+            ]
+        )
+    ]
+    with storage.connect() as db:
+        storage.save(db, "lever:zoox", Batch(jobs, []), None)
+    result = send("shortlist", query).json()
+    ids = [m["job"]["job_id"] for m in result["matches"]]
+    assert ids == ["lever:zoox:4", "lever:zoox:5", "lever:zoox:6"]
+    assert all(result["last_seen"][i] for i in ids)
+    query["skills"] = ["Java"]
+    corrected = send("shortlist", query).json()["matches"]
+    assert [m["job"]["job_id"] for m in corrected] == ["lever:zoox:3"]

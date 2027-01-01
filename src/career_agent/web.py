@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import re
 import secrets
 import sqlite3
 from contextlib import closing
@@ -18,14 +19,15 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import fit, storage
+from . import fit, matching, storage
 from .evidence import ROOT, Evidence, Library
 from .llm.base import CLOUD_CHOICES, LOCAL, MODELS
 from .llm.quotas import Ledger
 from .llm.router import Router, configured, payload
-from .models import Job, JobId
+from .models import Job, JobId, Text
 from .personal import Preferences
-from .profile import Profile, read_upload
+from .profile import Level, Profile, parse, read_upload
+from .retrieval import Hit
 
 DIST = Path(__file__).parent / "static"
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -102,7 +104,71 @@ async def document(request: Request):
 
 @app.get("/api/status")
 def status():
-    return {"cloud": options(), "model": LOCAL, "indexed": storage.overview()[0]}
+    count, sources, _ = storage.overview()
+    active = [s for s in sources if s["enabled"]]
+    return {
+        "cloud": options(),
+        "model": LOCAL,
+        "indexed": count,
+        "last_success": max((s["success"] for s in active if s["success"]), default=None),
+        "failed": sum(bool(s["error"]) for s in active),
+    }
+
+
+class Resume(BaseModel, extra="forbid", str_strip_whitespace=True):
+    experience: str = Field(min_length=1, max_length=20000)
+
+
+class Reviewed(Resume):
+    skills: list[Text] = Field(max_length=60)
+    roles: list[Text] = Field(max_length=6)
+    locations: list[Text] = Field(max_length=8)
+    level: Level
+
+
+@app.post("/api/profile")
+def profile(data: Resume):
+    try:
+        return parse(data.experience)
+    except ValueError as exc:
+        raise HTTPException(
+            422, "Check your skill and preference lists or paste shorter text."
+        ) from exc
+
+
+@app.post("/api/shortlist")
+def shortlist(data: Reviewed):
+    candidate = profile(data).model_copy(update=data.model_dump(exclude={"experience"}))
+    if not candidate.skills:
+        raise HTTPException(422, "Enter a skill before searching.")
+    ranked = matching.rank(candidate, limit=50)
+    picks = []
+    seen = set()
+    for match in ranked.matches:
+        job = match.job
+        key = (job.company.casefold(), job.title.casefold(), (job.location or "").casefold())
+        if key in seen or job.source == "sample" or not match.matched_skills:
+            continue
+        intern = bool(re.search(r"\bintern(ship)?\b", job.title, re.I))
+        if data.level in ("entry", "experienced") and intern:
+            continue
+        if data.level == "experienced" and re.search(matching.EARLY, job.title, re.I):
+            continue
+        seen.add(key)
+        picks.append(match)
+        if len(picks) == 3:
+            break
+    with storage.connect() as db:
+        checked = {
+            m.job.job_id: row["seen"]
+            for m in picks
+            if (
+                row := db.execute(
+                    "SELECT seen FROM visible WHERE id=?", (m.job.job_id,)
+                ).fetchone()
+            )
+        }
+    return {"matches": picks, "evaluated": ranked.evaluated, "last_seen": checked}
 
 
 @app.post("/api/jobs")
@@ -134,20 +200,41 @@ def prepare(data):
     job = Job(
         job_id="job-000", title="Posting", company="Unverified", description=data.description
     )
+    local_index = []
     lib = Library()
     with closing(lib.db):
         for i, fact in enumerate(facts):
-            lib.put(Evidence(id=f"E{i + 1}", original=fact, status="verified"))
+            if fit.SENSITIVE.search(fact) or fit.INJECT.search(fact):
+                continue
+            record = Evidence(
+                id=f"E{i + 1}", document="session", original=fact, status="verified"
+            )
+            lib.put(record)
+            hit = Hit(
+                eid=record.id,
+                document=record.document,
+                section=record.section,
+                body=fact,
+                hash=record.hash,
+                status="verified",
+            )
+            local_index.append((hit, fit.capabilities(fact)))
         hits, _ = fit.shortlist(lib, rows, "bm25")
     model = data.model
     if model not in ("rules", LOCAL) and model not in options():
         raise HTTPException(403, "Model unavailable. Check your local settings.")
-    return fit.packet(job, "pasted", rows, hits, model, model)
+    task = fit.packet(job, "pasted", rows, hits, model, model)
+    task.warnings = [w for w in task.warnings if not w.startswith("Fit uses only")]
+    if task.requests:
+        task.warnings.append(
+            "Model sees selected excerpts. Local checks use all eligible resume lines."
+        )
+    return task, local_index
 
 
 @app.post("/api/check")
 async def check(data: Check):
-    task = await asyncio.to_thread(prepare, data)
+    task, local_index = await asyncio.to_thread(prepare, data)
     cloud = data.model not in ("rules", LOCAL)
     consent = None
     if cloud:
@@ -181,7 +268,11 @@ async def check(data: Check):
     with closing(ledger.db):
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
             router = Router(client, ledger, "CLOUD_APPROVED" if consent else "LOCAL_ONLY")
-            report = (await fit.analyze([task], Profile(), Preferences(), router, consent))[0]
+            report = (
+                await fit.analyze(
+                    [task], Profile(), Preferences(), router, consent, local_index=local_index
+                )
+            )[0]
     return report
 
 

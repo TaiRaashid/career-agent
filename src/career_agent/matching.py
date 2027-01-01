@@ -11,6 +11,7 @@ from .geography import CONFIRMED, NAMES, POSSIBLE, WORLD, location_status
 from .models import Job, JobSummary
 from .profile import Profile, skills
 from .requirements import checks
+from .taxonomy import PATTERNS
 
 EARLY = (
     r"\b(intern(?:ship)?|freshers?|graduate|new grad|junior|associate|sde i|"
@@ -106,6 +107,25 @@ def eligibility(profile, job):
     return status
 
 
+def mentioned_skills(text):
+    """Exclude explicitly unused tools, preserving positive mentions elsewhere."""
+    found = skills(text)
+    if not re.search(r"\b(?:not|never|without)\b", text, re.I):
+        return found
+    result = []
+    for tag in found:
+        for match in PATTERNS[tag].finditer(text):
+            before = text[max(0, match.start() - 28) : match.start()]
+            after = text[match.end() : match.end() + 32]
+            if re.search(r"(?:do not use|never use|without|not using)\s+$", before, re.I):
+                continue
+            if re.match(r"\s+(?:(?:is|are)\s+)?(?:not|never)\s+used\b", after, re.I):
+                continue
+            result.append(tag)
+            break
+    return result
+
+
 def evaluate(profile, job, status=None):
     status = status or eligibility(profile, job)
     if not status:
@@ -145,7 +165,7 @@ def evaluate(profile, job, status=None):
         and not re.search(r"back[ -]?end|full[ -]?stack", title)
     ):
         return None
-    mentioned = set(skills(job.title + "\n" + body))
+    mentioned = set(mentioned_skills(job.title + "\n" + body))
     have = {s.lower() for s in profile.skills}
     matched = sorted(s for s in mentioned if s.lower() in have)
     if not wanted and not matched:

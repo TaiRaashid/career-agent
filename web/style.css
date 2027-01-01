@@ -54,7 +54,9 @@ a {
   background: none;
   border: 0;
   padding: 0;
-  transition: 0.15s;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
 }
 button:hover,
 a:hover {
@@ -329,7 +331,9 @@ small,
   height: 16px;
   border-radius: 100%;
   box-shadow: 0 1px 3px #0002;
-  transition: 0.15s;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
 }
 .toggle input:checked + span {
   background: #24745d;
@@ -583,4 +587,58 @@ pre {
   border-radius: 10px;
   max-height: 360px;
   overflow: auto;
+}
+.prefgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-top: 22px;
+}
+.prefgrid label {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  font-weight: 600;
+}
+.prefgrid input,
+.prefgrid select {
+  background: white;
+  border: 1px solid #bccfc8;
+  padding: 12px;
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 400;
+  width: 100%;
+  min-width: 0;
+  color: inherit;
+}
+#resume {
+  min-height: 260px;
+}
+.result .bar {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.result a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+}
+@media (max-width: 650px) {
+  .prefgrid {
+    grid-template-columns: 1fr;
+  }
+  .action {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  nav button {
+    white-space: nowrap;
+    font-size: 11px;
+    padding: 6px 1px;
+  }
+  .note {
+    overflow-wrap: anywhere;
+  }
 }

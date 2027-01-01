@@ -49,15 +49,39 @@ type Report = {
   warnings: string[];
   calls: { valid: boolean }[];
 };
-type Status = { model: string; indexed: number; cloud: Record<string, string> };
+type Profile = {
+  skills: string[];
+  roles: string[];
+  locations: string[];
+  level: string;
+};
+type Draft = Record<keyof Profile, string>;
+type Picks = {
+  last_seen: Record<string, string>;
+  evaluated: number;
+  matches: {
+    job: Job & { retrieved_at: string };
+    matched_skills: string[];
+    location_status: string;
+    missing_requirements: string[];
+  }[];
+};
+type Status = {
+  last_success?: string;
+  failed: number;
+  model: string;
+  indexed: number;
+  cloud: Record<string, string>;
+};
 type Preview = {
   preview: unknown[];
   token: string;
   model: string;
   provider: string;
 };
-type Page = "Fit check" | "Find jobs" | "Shortlist" | "Settings";
+type Page = "For you" | "Fit check" | "Find jobs" | "Shortlist" | "Settings";
 const nav = [
+  ["For you", Sparkles],
   ["Fit check", ScanLine],
   ["Find jobs", Compass],
   ["Shortlist", Bookmark],
@@ -68,7 +92,7 @@ const sample = [
   "Built a Python API to track library loans.\nWrote PostgreSQL queries for overdue books.\nImplemented SQLite offline queues for a desktop client.",
 ];
 const labels: Record<string, string> = {
-  direct: "Supported",
+  direct: "Demonstrated",
   partial: "Partial evidence",
   transferable: "Related experience",
   missing: "No evidence found",
@@ -149,7 +173,10 @@ function Findings({ report, back }: { report: Report; back: () => void }) {
                 " of " +
                 need.length +
                 " required items supported"
-              : direct.length + " supported passages"}
+              : direct.length +
+                " demonstrated · " +
+                (findings.length - direct.length) +
+                " to review"}
         </strong>
         {gaps.length ? (
           <>
@@ -164,13 +191,12 @@ function Findings({ report, back }: { report: Report; back: () => void }) {
           <p>
             {need.length
               ? "Lead with the examples below. Check any preferred skills separately."
-              : "Review the original wording for mandatory requirements or paste shorter, explicit lines."}
+              : "No must-have criteria were identified. Check the duties below against your project experience."}
           </p>
         )}
       </div>
       <p>
-        These checks use only the text you supplied. Confirm eligibility and
-        proficiency yourself.
+        These are text matches. Confirm proficiency and eligibility yourself.
       </p>
       {findings.map((f, i) => (
         <article key={i} className="panel result">
@@ -180,7 +206,7 @@ function Findings({ report, back }: { report: Report; back: () => void }) {
             </span>
             <small>
               {f.requirement.priority === "unspecified"
-                ? "Priority unclear"
+                ? "Other criteria"
                 : f.requirement.priority}
             </small>
           </div>
@@ -216,7 +242,7 @@ function Findings({ report, back }: { report: Report; back: () => void }) {
   );
 }
 function App() {
-  const [page, setPage] = useState<Page>("Fit check"),
+  const [page, setPage] = useState<Page>("For you"),
     [status, setStatus] = useState<Status>(),
     [posting, post] = useState(""),
     [experience, write] = useState(""),
@@ -233,6 +259,13 @@ function App() {
     [saved, save] = useState<Job[]>([]),
     [selected, select] = useState<Job>(),
     [searched, searchDone] = useState(false);
+  const [draft, setDraft] = useState<Draft>(),
+    [picks, setPicks] = useState<Picks>();
+  useEffect(() => {
+    setDraft(undefined);
+    setPicks(undefined);
+    setReport(undefined);
+  }, [experience]);
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
     api<Status>("status")
@@ -261,6 +294,8 @@ function App() {
     window.scrollTo(0, 0);
   }
   function reset() {
+    setPicks(undefined);
+    setDraft(undefined);
     post("");
     write("");
     example(false);
@@ -397,6 +432,323 @@ function App() {
                 <X />
               </button>
             </div>
+          )}
+          <input
+            type="file"
+            hidden
+            ref={file}
+            accept=".pdf,.docx"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f)
+                run("Reading resume", async () => {
+                  if (f.size > 5000000) throw Error("Use a resume under 5 MB.");
+                  write((await api<{ text: string }>("document", f)).text);
+                  example(false);
+                });
+            }}
+          />
+          {page === "For you" && (
+            <>
+              <div className="bar heading">
+                <div>
+                  <h1>Find your next role</h1>
+                  <p>
+                    Start with your resume. Review your preferences, then
+                    compare up to three openings.
+                  </p>
+                </div>
+                {experience && (
+                  <button className="outline" disabled={!!busy} onClick={reset}>
+                    <Trash2 />
+                    Clear inputs
+                  </button>
+                )}
+              </div>
+              {!draft ? (
+                <>
+                  <div className="panel editor">
+                    <div className="row">
+                      <span className="badge">
+                        <FileText />
+                      </span>
+                      <label htmlFor="resume">Your resume</label>
+                    </div>
+                    <textarea
+                      id="resume"
+                      disabled={!!busy}
+                      maxLength={20000}
+                      value={experience}
+                      onChange={(e) => {
+                        write(e.target.value);
+                        example(false);
+                      }}
+                      placeholder="Paste your resume or a few project bullets. Include what you built and which tools you used."
+                    />
+                    <div className="bar tools">
+                      <button
+                        className="link"
+                        disabled={!!busy}
+                        onClick={() => file.current?.click()}
+                      >
+                        <Upload />
+                        Upload resume
+                      </button>
+                      <small>PDF or DOCX · 5 MB max</small>
+                    </div>
+                  </div>
+                  <div className="bar action">
+                    <button
+                      className="link"
+                      onClick={() => go("Fit check")}
+                      disabled={!!busy}
+                    >
+                      Already have a posting? <ArrowRight />
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={!!busy || !experience.trim()}
+                      onClick={() =>
+                        run("Reading resume", async () => {
+                          const data = await api<Profile>("profile", {
+                            experience,
+                          });
+                          setDraft({
+                            skills: data.skills.join(", "),
+                            roles: data.roles.join(", "),
+                            locations: data.locations.join(", "),
+                            level: data.level,
+                          });
+                        })
+                      }
+                    >
+                      {busy || "Review profile"} <ArrowRight />
+                    </button>
+                  </div>
+                  <p className="note">
+                    <LockKeyhole />
+                    Resume matching runs locally. This step uses no AI credits.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="panel result">
+                    <div className="bar">
+                      <h3>Search preferences</h3>
+                      <button
+                        className="link"
+                        disabled={!!busy}
+                        onClick={() => {
+                          setDraft(undefined);
+                          setPicks(undefined);
+                        }}
+                      >
+                        Edit resume
+                      </button>
+                    </div>
+                    <p>
+                      Correct any missed skills. Use commas for multiple values.
+                      Only the original resume is cited in fit checks.
+                    </p>
+                    <div className="prefgrid">
+                      {(["skills", "roles", "locations"] as const).map((k) => (
+                        <label key={k}>
+                          {
+                            {
+                              skills: "Skills",
+                              roles: "Target roles",
+                              locations: "Locations",
+                            }[k]
+                          }
+                          <input
+                            disabled={!!busy}
+                            value={draft[k]}
+                            placeholder={
+                              {
+                                skills: "Python, React",
+                                roles: "Backend engineer",
+                                locations: "India, Bengaluru",
+                              }[k]
+                            }
+                            onChange={(e) => {
+                              setDraft({ ...draft, [k]: e.target.value });
+                              setPicks(undefined);
+                            }}
+                          />
+                        </label>
+                      ))}
+                      <label>
+                        Career level
+                        <select
+                          disabled={!!busy}
+                          value={draft.level}
+                          onChange={(e) => {
+                            setDraft({ ...draft, level: e.target.value });
+                            setPicks(undefined);
+                          }}
+                        >
+                          <option value="any">Any level</option>
+                          <option value="intern">Internship</option>
+                          <option value="entry">Entry level</option>
+                          <option value="experienced">Experienced</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="bar action">
+                      <small>
+                        Local index · {status?.indexed.toLocaleString() ?? "—"}{" "}
+                        openings
+                      </small>
+                      <button
+                        className="primary"
+                        disabled={!!busy || !draft.skills.trim()}
+                        onClick={() =>
+                          run("Matching jobs", async () => {
+                            const split = (s: string) =>
+                              s
+                                .split(",")
+                                .map((x) => x.trim())
+                                .filter(Boolean);
+                            setPicks(
+                              await api<Picks>("shortlist", {
+                                experience,
+                                skills: split(draft.skills),
+                                roles: split(draft.roles),
+                                locations: split(draft.locations),
+                                level: draft.level,
+                              }),
+                            );
+                          })
+                        }
+                      >
+                        {busy || "Find jobs for me"}
+                        <ArrowRight />
+                      </button>
+                    </div>
+                    {!draft.skills.trim() && (
+                      <p>Add at least one skill to match against the index.</p>
+                    )}
+                  </div>
+                  {picks && (
+                    <div aria-live="polite">
+                      <h2>
+                        {picks.matches.length
+                          ? "Your top matches"
+                          : "No matching openings"}
+                      </h2>
+                      <p>
+                        {picks.evaluated} postings evaluated locally.{" "}
+                        {picks.matches.length
+                          ? "These are skill overlaps. Check each role for evidence and eligibility."
+                          : "Check your skills or widen your role and location preferences."}
+                      </p>
+                      {picks.matches.map((m) => (
+                        <article className="panel result" key={m.job.job_id}>
+                          <div className="bar">
+                            <strong>{m.job.company}</strong>
+                            {bookmark(m.job)}
+                          </div>
+                          <h3>{m.job.title}</h3>
+                          <p>
+                            {m.job.location || "Location unspecified"} ·{" "}
+                            {m.location_status}
+                          </p>
+                          <p>
+                            <b>Shared skills</b> · {m.matched_skills.join(", ")}
+                          </p>
+                          {m.missing_requirements.length > 0 && (
+                            <p className="notice">
+                              Check before applying ·{" "}
+                              {m.missing_requirements.join(" · ")}
+                            </p>
+                          )}
+                          <small>
+                            {m.job.attribution || m.job.source} · Last seen{" "}
+                            {new Date(
+                              picks.last_seen[m.job.job_id] ||
+                                m.job.retrieved_at,
+                            ).toLocaleString()}
+                          </small>
+                          <div className="bar action">
+                            {(m.job.source_url || m.job.application_url) && (
+                              <a
+                                href={m.job.source_url || m.job.application_url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                Original listing <ArrowUpRight />
+                              </a>
+                            )}
+                            <button
+                              disabled={!!busy}
+                              className="outline"
+                              onClick={() =>
+                                run("Checking evidence", async () => {
+                                  const job = await api<Job>(
+                                    "detail?job_id=" +
+                                      encodeURIComponent(m.job.job_id),
+                                    {},
+                                  );
+                                  if (!job.description)
+                                    throw Error(
+                                      "Description unavailable. Paste the employer's posting into Fit check.",
+                                    );
+                                  const text = job.description.slice(0, 30000);
+                                  const result = await api<Report>("check", {
+                                    description: text,
+                                    experience,
+                                    model: "rules",
+                                  });
+                                  post(text);
+                                  example(false);
+                                  choose("rules");
+                                  setReport(result);
+                                  go("Fit check");
+                                })
+                              }
+                            >
+                              Why this job? <ChevronRight />
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {status && (
+                <p className="note">
+                  {status.last_success
+                    ? "Most recent source refresh · " +
+                      new Date(status.last_success).toLocaleString()
+                    : "No successful refresh recorded"}{" "}
+                  · {status.failed} sources reporting errors
+                </p>
+              )}
+              {status?.indexed === 0 && (
+                <div className="panel result">
+                  <h3>Your job index is empty</h3>
+                  <p>
+                    Fetch public listings with this command in the project
+                    directory. You can still use Fit check with a pasted job.
+                  </p>
+                  <pre>uv run --locked --extra web career-ingest</pre>
+                  <button
+                    className="link"
+                    disabled={!!busy}
+                    onClick={() =>
+                      run("Refreshing", async () => {
+                        setStatus(await api<Status>("status"));
+                        setPicks(undefined);
+                      })
+                    }
+                  >
+                    Recheck index
+                  </button>
+                </div>
+              )}
+            </>
           )}
           {page === "Fit check" &&
             (preview ? (
@@ -553,25 +905,6 @@ function App() {
                       );
                     })}
                   </div>
-                  <input
-                    type="file"
-                    hidden
-                    ref={file}
-                    accept=".pdf,.docx"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (f)
-                        run("Reading resume", async () => {
-                          if (f.size > 5000000)
-                            throw Error("Use a resume under 5 MB.");
-                          write(
-                            (await api<{ text: string }>("document", f)).text,
-                          );
-                          example(false);
-                        });
-                    }}
-                  />
                   <div className="bar action">
                     {picker}
                     <button className="primary" disabled={!!busy}>
