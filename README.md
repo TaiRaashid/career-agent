@@ -21,6 +21,30 @@ public sources. You can also go straight to **Fit check** with a pasted posting.
 [Requirements](docs/REQUIREMENTS.md) · [System design](docs/SYSTEM_DESIGN.md) ·
 [Reproducible portfolio demo and limitations](docs/PORTFOLIO_DEMO.md)
 
+## See what counts as evidence
+
+In **Fit check**, keep headings and line breaks when pasting a job. Open
+**How the posting was read** to check the sections. Compare "Python" in a
+skills list with "Built a Python API" under Projects. The second line describes
+work you can discuss. Company descriptions and benefits do not establish
+candidate requirements.
+
+In **For you**, review your profile and expand **Ranking options**. Local rules
+work without a key. MiniLM is optional and needs the installed encoder and
+embedding dependencies. A selected language model can only reorder the final
+shortlist. Check any outgoing excerpts before approving a cloud request.
+
+New and changed postings are parsed during ingestion. To prepare older
+postings offline, close the app and run this once from the repository root.
+
+```sh
+uv run --locked --extra web python -c "from career_agent.storage import backfill; print(backfill())"
+```
+
+This writes derived job data to your existing index. Zero means no rows needed
+backfilling. Without this step, shortlist comparisons parse missing rows on demand.
+See [ranking and evaluation](ARCHITECTURE.md#structured-shortlist) for limits.
+
 ## Start the local web workspace
 
 Use Python 3.12, uv and Node.js 22.12+ with npm. From the repository root,

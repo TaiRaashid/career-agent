@@ -19,11 +19,11 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import fit, matching, storage
+from . import fit, matching, shortlisting, storage, structure
 from .evidence import ROOT, Evidence, Library
 from .llm.base import CLOUD_CHOICES, LOCAL, MODELS
 from .llm.quotas import Ledger
-from .llm.router import Router, configured, payload
+from .llm.router import Router, approval, configured, payload
 from .models import Job, JobId, Text
 from .personal import Preferences
 from .profile import Level, Profile, parse, read_upload
@@ -120,6 +120,9 @@ class Resume(BaseModel, extra="forbid", str_strip_whitespace=True):
 
 
 class Reviewed(Resume):
+    vectors: bool = False
+    model: str = "rules"
+    approval: str | None = None
     skills: list[Text] = Field(max_length=60)
     roles: list[Text] = Field(max_length=6)
     locations: list[Text] = Field(max_length=8)
@@ -136,13 +139,14 @@ def profile(data: Resume):
         ) from exc
 
 
-@app.post("/api/shortlist")
-def shortlist(data: Reviewed):
-    candidate = profile(data).model_copy(update=data.model_dump(exclude={"experience"}))
+def shortlist(data: Reviewed, *, baseline=False):
+    candidate = profile(data).model_copy(
+        update=data.model_dump(include={"roles", "skills", "locations", "level"})
+    )
     if not candidate.skills:
         raise HTTPException(422, "Enter a skill before searching.")
     ranked = matching.rank(candidate, limit=50)
-    picks = []
+    pool = []
     seen = set()
     for match in ranked.matches:
         job = match.job
@@ -155,9 +159,13 @@ def shortlist(data: Reviewed):
         if data.level == "experienced" and re.search(matching.EARLY, job.title, re.I):
             continue
         seen.add(key)
-        picks.append(match)
-        if len(picks) == 3:
+        pool.append(match)
+        if len(pool) == 20:
             break
+    if baseline:
+        return {"matches": pool[:3], "evaluated": ranked.evaluated}
+    ordered, rows, method = shortlisting.reorder(pool, candidate, data.experience, data.vectors)
+    picks = ordered[:3]
     with storage.connect() as db:
         checked = {
             m.job.job_id: row["seen"]
@@ -168,7 +176,13 @@ def shortlist(data: Reviewed):
                 ).fetchone()
             )
         }
-    return {"matches": picks, "evaluated": ranked.evaluated, "last_seen": checked}
+    return {
+        "matches": picks,
+        "evaluated": ranked.evaluated,
+        "last_seen": checked,
+        "mapping": {m.job.job_id: rows[m.job.job_id] for m in picks},
+        "method": method,
+    }
 
 
 @app.post("/api/jobs")
@@ -190,11 +204,9 @@ def detail(job_id: JobId):
 
 def prepare(data):
     rows = fit.lines(data.description)
-    if len(rows) > 100:
-        raise HTTPException(422, "Paste just the main requirements (up to 100 statements).")
-    facts = list(
-        dict.fromkeys(line.strip() for line in data.experience.splitlines() if line.strip())
-    )
+    if len(rows) > 120:
+        raise HTTPException(422, "Paste just the main requirements (up to 120 statements).")
+    facts = structure.resume_sections(data.experience)
     if len(facts) > 300:
         raise HTTPException(422, "Select up to 300 lines from your experience.")
     job = Job(
@@ -203,11 +215,16 @@ def prepare(data):
     local_index = []
     lib = Library()
     with closing(lib.db):
-        for i, fact in enumerate(facts):
+        for point in facts:
+            fact = point.text
             if fit.SENSITIVE.search(fact) or fit.INJECT.search(fact):
                 continue
             record = Evidence(
-                id=f"E{i + 1}", document="session", original=fact, status="verified"
+                id=f"E{point.source_line}",
+                document="session",
+                section=point.section,
+                original=fact,
+                status="verified",
             )
             lib.put(record)
             hit = Hit(
@@ -218,7 +235,7 @@ def prepare(data):
                 hash=record.hash,
                 status="verified",
             )
-            local_index.append((hit, fit.capabilities(fact)))
+            local_index.append((hit, set(point.skills)))
         hits, _ = fit.shortlist(lib, rows, "bm25")
     model = data.model
     if model not in ("rules", LOCAL) and model not in options():
@@ -232,6 +249,69 @@ def prepare(data):
     return task, local_index
 
 
+def authorize(data, requests, purpose):
+    bodies = [payload(req)[1] for req in requests]
+    stamp = sha256(
+        (
+            purpose
+            + data.model_dump_json(exclude={"approval"})
+            + json.dumps(bodies, sort_keys=True)
+        ).encode()
+    ).hexdigest()
+    now = monotonic()
+    for key, (expiry, _) in list(pending.items()):
+        if expiry <= now:
+            del pending[key]
+    if not data.approval:
+        token = secrets.token_urlsafe()
+        if len(pending) >= 32:
+            del pending[next(iter(pending))]
+        pending[token] = (now + 300, stamp)
+        return {
+            "preview": bodies,
+            "token": token,
+            "model": data.model,
+            "provider": MODELS[data.model],
+        }
+    if pending.pop(data.approval, (0, ""))[1] != stamp:
+        raise HTTPException(409, "Inputs changed or approval expired. Preview again.")
+
+
+@app.post("/api/shortlist")
+async def ranked_shortlist(data: Reviewed):
+    if data.model not in ("rules", LOCAL) and data.model not in options():
+        raise HTTPException(403, "Model unavailable.")
+    result = await asyncio.to_thread(shortlist, data)
+    pool = result["matches"]
+    if data.model == "rules":
+        return result
+    if len(pool) < 2:
+        result["method"] += " · Need two openings for model comparison"
+        return result
+    try:
+        req = shortlisting.comparison_request(data.model, pool, result["mapping"])
+    except ValueError:
+        result["method"] += " · Model request too long, kept local order"
+        return result
+    cloud = data.model != LOCAL
+    if cloud:
+        preview = authorize(data, [req], "rerank" + json.dumps([m.job.job_id for m in pool]))
+        if preview:
+            return preview
+    ledger = Ledger(ROOT / "llm.sqlite3") if cloud else Ledger()
+    with closing(ledger.db):
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            router = Router(client, ledger, "CLOUD_APPROVED" if cloud else "LOCAL_ONLY")
+            response = await router.run(req, reviewed=approval(req))
+    ordered = shortlisting.apply_order(response, pool)
+    if ordered:
+        result["matches"] = ordered
+        result["method"] += " · Ordered by " + data.model
+    else:
+        result["method"] += " · Model unavailable or invalid order, kept local order"
+    return result
+
+
 @app.post("/api/check")
 async def check(data: Check):
     task, local_index = await asyncio.to_thread(prepare, data)
@@ -240,29 +320,9 @@ async def check(data: Check):
     if cloud:
         if not task.requests:
             raise HTTPException(422, "No suitable passages to send. Try local rules.")
-        bodies = [payload(req)[1] for req in task.requests]
-        stamp = sha256(
-            (
-                data.model_dump_json(exclude={"approval"}) + json.dumps(bodies, sort_keys=True)
-            ).encode()
-        ).hexdigest()
-        now = monotonic()
-        for key, (expiry, _) in list(pending.items()):
-            if expiry <= now:
-                del pending[key]
-        if not data.approval:
-            token = secrets.token_urlsafe()
-            if len(pending) >= 32:
-                del pending[next(iter(pending))]
-            pending[token] = (now + 300, stamp)
-            return {
-                "preview": bodies,
-                "token": token,
-                "model": data.model,
-                "provider": MODELS[data.model],
-            }
-        if pending.pop(data.approval, (0, ""))[1] != stamp:
-            raise HTTPException(409, "Inputs changed or approval expired. Preview again.")
+        preview = authorize(data, task.requests, "fit")
+        if preview:
+            return preview
         consent = [task.fingerprint()]
     ledger = Ledger(ROOT / "llm.sqlite3") if cloud else Ledger()
     with closing(ledger.db):

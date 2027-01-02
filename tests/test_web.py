@@ -218,3 +218,135 @@ def test_review_and_shortlist(send):
     query["skills"] = ["Java"]
     corrected = send("shortlist", query).json()["matches"]
     assert [m["job"]["job_id"] for m in corrected] == ["lever:zoox:3"]
+
+
+def test_sections_and_citations(send):
+    description = """About us
+Our internal stack uses Java.
+About the role
+Build Python APIs.
+Required skills
+React or Next.js
+Preferred qualifications
+Docker
+Education
+Bachelor's degree
+Benefits
+Free AWS classes"""
+    experience = """Skills: Python, React, AWS
+Projects
+Built an interface in React.
+Work experience
+Developed a Python API.
+Education
+Bachelor's degree in engineering"""
+    report = send(data=dict(description=description, experience=experience)).json()
+    parts = report["structure"]["passages"]
+    assert [p["section"] for p in parts] == [
+        "company",
+        "role",
+        "requirements",
+        "preferred",
+        "education",
+        "benefits",
+    ]
+    assert all(p["text"] in description.splitlines()[p["source_line"] - 1] for p in parts)
+    rows = report["findings"]
+    assert len(rows) == 4
+    assert rows[0]["evidence"][0]["section"] == "experience"
+    assert rows[1]["requirement"]["operator"] == "any"
+    assert rows[1]["relation"] == "direct"
+    assert rows[1]["evidence"][0]["eid"] == "E3"
+    assert rows[2]["requirement"]["priority"] == "preferred"
+    assert rows[3]["relation"] == "review" and rows[3]["evidence"][0]["section"] == "education"
+
+
+def compare_fixture():
+    jobs = [
+        Job(
+            job_id=f"lever:zoox:{i}",
+            company=f"Example {i}",
+            source="lever",
+            title="Backend Intern",
+            location="India",
+            description=d,
+        )
+        for i, d in enumerate(
+            [
+                "About us\nWe use Python.\nRequirements\nJava",
+                "Required skills\nPython",
+                "Preferred skills\nPython\nRequirements\nJava",
+            ]
+        )
+    ]
+    with storage.connect() as db:
+        storage.save(db, "lever:zoox", Batch(jobs, []), None)
+    return dict(
+        experience="Projects\nBuilt a Python API.",
+        skills=["Python"],
+        roles=["Backend"],
+        locations=["India"],
+        level="intern",
+    )
+
+
+def test_rerank_preview_and_replay(send, monkeypatch):
+    from career_agent.llm.base import Ordering
+
+    data = compare_fixture()
+    assert [m["job"]["company"] for m in send("shortlist", data).json()["matches"]] == [
+        "Example 1",
+        "Example 2",
+    ]
+    data["model"] = GROQ[0]
+    monkeypatch.setenv("GROQ_API_KEY", "synthetic-key")
+    monkeypatch.setattr(web, "CLOUD_ENABLED", True)
+    calls = []
+
+    async def fake(self, req, **kwargs):
+        calls.append(req.task)
+        return Result(
+            provider="groq",
+            requested=req.model,
+            task=req.task,
+            valid=True,
+            value=Ordering(order=[2, 1]),
+        )
+
+    monkeypatch.setattr(web.Router, "run", fake)
+    preview = send("shortlist", data).json()
+    assert len(preview["preview"]) == 1 and not calls
+    assert (
+        send(
+            "shortlist", dict(data, approval=preview["token"], experience="Changed")
+        ).status_code
+        == 409
+    )
+    approved = dict(data, approval=send("shortlist", data).json()["token"])
+    assert send("shortlist", approved).json()["matches"][0]["job"]["company"] == "Example 2"
+    assert send("shortlist", approved).status_code == 409
+    assert calls == ["rerank"]
+
+
+def test_invalid_order_and_vector_fallback(send, monkeypatch):
+    from career_agent import retrieval
+    from career_agent.llm.base import Ordering
+
+    def unavailable():
+        raise FileNotFoundError
+
+    async def fake(self, req, **kwargs):
+        return Result(
+            provider="ollama",
+            requested=req.model,
+            task=req.task,
+            valid=True,
+            value=Ordering(order=[2, 2]),
+        )
+
+    monkeypatch.setattr(retrieval, "encoder", unavailable)
+    monkeypatch.setattr(web.Router, "run", fake)
+    data = compare_fixture()
+    result = send("shortlist", dict(data, model=LOCAL, vectors=True)).json()
+    assert result["matches"][0]["job"]["company"] == "Example 1"
+    assert "MiniLM unavailable" in result["method"] and "invalid order" in result["method"]

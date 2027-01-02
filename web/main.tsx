@@ -36,15 +36,25 @@ type Job = {
   description?: string;
 };
 type Finding = {
-  requirement: { text: string; priority: string };
+  requirement: {
+    text: string;
+    priority: string;
+    section: string;
+    source_line: number;
+    operator: string;
+  };
   relation: string;
-  evidence: { body: string }[];
+  evidence: { body: string; section: string; eid: string }[];
   question: string;
   explanation: string;
   review: string[];
   model_proposal: string;
 };
 type Report = {
+  structure: {
+    truncated: boolean;
+    passages: { section: string; source_line: number; text: string }[];
+  };
   findings: Finding[];
   warnings: string[];
   calls: { valid: boolean }[];
@@ -56,7 +66,22 @@ type Profile = {
   level: string;
 };
 type Draft = Record<keyof Profile, string>;
+type Mapping = {
+  links: {
+    requirement: string;
+    section: string;
+    priority: string;
+    relation: string;
+    evidence: string | null;
+    source: string | null;
+    reference: string | null;
+  }[];
+  similarity: number | null;
+  truncated: boolean;
+};
 type Picks = {
+  mapping: Record<string, Mapping>;
+  method: string;
   last_seen: Record<string, string>;
   evaluated: number;
   matches: {
@@ -144,6 +169,43 @@ function Landscape() {
     </svg>
   );
 }
+function EvidenceMap({ info }: { info: Mapping }) {
+  const strongest = info.links.find(
+    (x) =>
+      x.evidence && ["direct", "partial", "transferable"].includes(x.relation),
+  );
+  const gap = info.links.find(
+    (x) => x.priority === "mandatory" && x.relation !== "direct",
+  );
+  return (
+    <div className="evidenceMap">
+      {strongest && (
+        <>
+          <small>
+            {labels[strongest.relation]} · {strongest.section}
+          </small>
+          <p>{strongest.requirement}</p>
+          <blockquote>
+            <small>
+              Resume · {strongest.source} · {strongest.reference}
+            </small>
+            <br />
+            {strongest.evidence}
+          </blockquote>
+        </>
+      )}
+      {gap && (
+        <p>
+          <b>Verify this requirement</b> · {gap.requirement}
+        </p>
+      )}
+      {!strongest && !gap && (
+        <p>Shared terms only. Check the posting for specific duties.</p>
+      )}
+      {info.truncated && <p>Long posting shortened. Check the original.</p>}
+    </div>
+  );
+}
 function Findings({ report, back }: { report: Report; back: () => void }) {
   const { findings, calls } = report;
   const need = findings.filter((f) => f.requirement.priority === "mandatory"),
@@ -198,6 +260,30 @@ function Findings({ report, back }: { report: Report; back: () => void }) {
       <p>
         These are text matches. Confirm proficiency and eligibility yourself.
       </p>
+      <details className="panel result">
+        <summary>
+          How the posting was read · {report.structure.passages.length} passages
+        </summary>
+        {Array.from(
+          new Set(report.structure.passages.map((p) => p.section)),
+        ).map((section) => (
+          <div key={section}>
+            <h3 className="category">
+              {section}{" "}
+              {["company", "benefits"].includes(section)
+                ? " · excluded from fit"
+                : ""}
+            </h3>
+            {report.structure.passages
+              .filter((p) => p.section === section)
+              .map((p, i) => (
+                <p key={i}>
+                  Line {p.source_line} · {p.text}
+                </p>
+              ))}
+          </div>
+        ))}
+      </details>
       {findings.map((f, i) => (
         <article key={i} className="panel result">
           <div className="bar">
@@ -210,9 +296,19 @@ function Findings({ report, back }: { report: Report; back: () => void }) {
                 : f.requirement.priority}
             </small>
           </div>
+          <small>
+            Posting · {f.requirement.section} · line {f.requirement.source_line}
+            {f.requirement.operator === "any" ? " · alternatives accepted" : ""}
+          </small>
           <h3>{f.requirement.text}</h3>
           {f.evidence.map((e, j) => (
-            <blockquote key={j}>{e.body}</blockquote>
+            <blockquote key={j}>
+              <small>
+                Resume · {e.section} · {e.eid}
+              </small>
+              <br />
+              {e.body}
+            </blockquote>
           ))}
           <p>{f.explanation}</p>
           <details>
@@ -266,6 +362,38 @@ function App() {
     setPicks(undefined);
     setReport(undefined);
   }, [experience]);
+  const [vectors, setVectors] = useState(false),
+    [rankModel, setRankModel] = useState("rules"),
+    [consent, setConsent] = useState<Preview>();
+  useEffect(() => {
+    setConsent(undefined);
+    setPicks(undefined);
+  }, [draft, rankModel, vectors]);
+  function getMatches(token?: string) {
+    if (!draft) return;
+    run(token ? "Comparing openings" : "Matching jobs", async () => {
+      setConsent(undefined);
+      const split = (s: string) =>
+        s
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean);
+      const result = await api<Picks | Preview>("shortlist", {
+        experience,
+        skills: split(draft.skills),
+        roles: split(draft.roles),
+        locations: split(draft.locations),
+        level: draft.level,
+        vectors,
+        model: rankModel,
+        approval: token,
+      });
+      if ("preview" in result) {
+        setConsent(result);
+        setPicks(undefined);
+      } else setPicks(result);
+    });
+  }
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
     api<Status>("status")
@@ -288,6 +416,7 @@ function App() {
   }
   function go(p: Page) {
     setPreview(undefined);
+    setConsent(undefined);
     setPage(p);
     select(undefined);
     fail("");
@@ -300,6 +429,8 @@ function App() {
     write("");
     example(false);
     setReport(undefined);
+    setRankModel("rules");
+    setVectors(false);
     choose("rules");
     setPreview(undefined);
     fail("");
@@ -595,6 +726,56 @@ function App() {
                         </select>
                       </label>
                     </div>
+                    <details className="ranking">
+                      <summary>
+                        Ranking options ·{" "}
+                        {rankModel === "rules" ? "Local rules" : rankModel}
+                        {vectors ? " + MiniLM" : ""}
+                      </summary>
+                      <p>
+                        First we compare requirements with your resume. A model
+                        can optionally reorder the top three. It cannot add jobs
+                        or change eligibility.
+                      </p>
+                      <label className="engine">
+                        <input
+                          type="checkbox"
+                          disabled={!!busy}
+                          checked={vectors}
+                          onChange={(e) => setVectors(e.target.checked)}
+                        />
+                        Use local MiniLM similarity
+                      </label>
+                      <label className="engine">
+                        Final order
+                        <select
+                          disabled={!!busy}
+                          value={rankModel}
+                          onChange={(e) => setRankModel(e.target.value)}
+                        >
+                          <option value="rules">Local rules</option>
+                          {status && (
+                            <option value={status.model}>
+                              Ollama · {status.model}
+                            </option>
+                          )}
+                          {Object.entries(status?.cloud || {}).map(
+                            ([id, provider]) => (
+                              <option key={id} value={id}>
+                                {provider} · {id}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </label>
+                      {rankModel !== "rules" && (
+                        <p>
+                          {status?.cloud[rankModel]
+                            ? "Review the outgoing excerpts before sending."
+                            : "Sends selected excerpts to your local Ollama instance."}
+                        </p>
+                      )}
+                    </details>
                     <div className="bar action">
                       <small>
                         Local index · {status?.indexed.toLocaleString() ?? "—"}{" "}
@@ -603,26 +784,12 @@ function App() {
                       <button
                         className="primary"
                         disabled={!!busy || !draft.skills.trim()}
-                        onClick={() =>
-                          run("Matching jobs", async () => {
-                            const split = (s: string) =>
-                              s
-                                .split(",")
-                                .map((x) => x.trim())
-                                .filter(Boolean);
-                            setPicks(
-                              await api<Picks>("shortlist", {
-                                experience,
-                                skills: split(draft.skills),
-                                roles: split(draft.roles),
-                                locations: split(draft.locations),
-                                level: draft.level,
-                              }),
-                            );
-                          })
-                        }
+                        onClick={() => getMatches()}
                       >
-                        {busy || "Find jobs for me"}
+                        {busy ||
+                          (status?.cloud[rankModel]
+                            ? "Preview comparison"
+                            : "Find jobs for me")}
                         <ArrowRight />
                       </button>
                     </div>
@@ -630,6 +797,31 @@ function App() {
                       <p>Add at least one skill to match against the index.</p>
                     )}
                   </div>
+                  {consent && (
+                    <div className="panel result">
+                      <h3>Review this comparison</h3>
+                      <p>
+                        {consent.provider} · {consent.model} · one request.
+                        Inspect the text for private details. Redaction may miss
+                        information. Provider terms and charges may apply.
+                      </p>
+                      <pre>{JSON.stringify(consent.preview[0], null, 2)}</pre>
+                      <div className="bar">
+                        <button
+                          className="outline"
+                          onClick={() => setConsent(undefined)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          className="primary"
+                          onClick={() => getMatches(consent.token)}
+                        >
+                          Approve and send once
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {picks && (
                     <div aria-live="polite">
                       <h2>
@@ -638,9 +830,10 @@ function App() {
                           : "No matching openings"}
                       </h2>
                       <p>
-                        {picks.evaluated} postings evaluated locally.{" "}
+                        {picks.evaluated} postings evaluated locally ·{" "}
+                        {picks.method}.{" "}
                         {picks.matches.length
-                          ? "These are skill overlaps. Check each role for evidence and eligibility."
+                          ? "Confirm the evidence and any eligibility conditions."
                           : "Check your skills or widen your role and location preferences."}
                       </p>
                       {picks.matches.map((m) => (
@@ -657,6 +850,7 @@ function App() {
                           <p>
                             <b>Shared skills</b> · {m.matched_skills.join(", ")}
                           </p>
+                          <EvidenceMap info={picks.mapping[m.job.job_id]} />
                           {m.missing_requirements.length > 0 && (
                             <p className="notice">
                               Check before applying ·{" "}

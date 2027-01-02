@@ -1,5 +1,48 @@
 # Discovery and indexing
 
+## Structured shortlist
+
+Pasted jobs and indexed descriptions use the same local section parser. It
+retains original line references, section, priority and alternatives. Explicit
+wording can override a heading. Mixed conjunctions may require manual review.
+Headings and formatting matter. An unrecognized heading, an incomplete skill
+vocabulary or truncated text can hide a match. Preserve the source for review.
+
+SQLite stores derived job structure by posting ID, description digest and
+parser version. Increment the version after changing interpretation. Ingestion
+refreshes changed descriptions. Offline backfill processes 50 rows per transaction.
+The shared cache contains no candidate evidence.
+
+The web shortlist starts with up to 50 ranked matches. After filters and
+deduplication, at most 20 enter section comparison. A reviewed skill must
+overlap a relevant passage for postings with parsed content. The initial
+retrieval can still miss good jobs. MCP callers opt in with `structured=true`
+on `match_jobs`. A profile without original project lines supplies less proof.
+
+For scored technical criteria, mandatory, unspecified and preferred passages
+have weights 4, 2 and 1. Direct, partial and transferable evidence earn 1, 0.55
+and 0.3 of the weight. The ordering uses 65% of the original score plus
+35 times weighted coverage. Optional local MiniLM adds up to five points
+using the best nonnegative similarity between a job summary and a resume
+example. Similarity never proves a skill. These heuristics are not probabilities.
+
+A model may reorder the final three using up to two excerpt pairs per opening.
+Only a complete permutation is accepted. No model generates job IDs or rewrites
+the evidence. Inspect cloud previews because automatic redaction can miss details.
+
+### Reproduce offline
+
+```sh
+uv run --locked --all-extras python scripts/structure_eval.py
+uv run --locked --all-extras python scripts/portfolio_eval.py
+```
+
+In a targeted six-posting fixture with misleading Python mentions, the original
+top three included one relevant role and structured ranking returned three.
+Both approaches found nine relevant slots across three profiles in the portfolio
+fixture. These synthetic checks test specific failure modes. They do not
+estimate real-world accuracy or demonstrate that a model improves ranking.
+
 ## Phase 10B search and candidate fit
 
 ```mermaid

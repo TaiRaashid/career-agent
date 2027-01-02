@@ -120,8 +120,11 @@ async def compare(live):
                 level="intern",
             )
             start = perf_counter()
+            baseline = web.shortlist(inputs, baseline=True)
+            show("lexical", baseline["matches"], expected, perf_counter() - start)
+            start = perf_counter()
             result = web.shortlist(inputs)
-            show("rules", result["matches"], expected, perf_counter() - start)
+            show("structured", result["matches"], expected, perf_counter() - start)
             candidate = profile.model_copy(update=inputs.model_dump(exclude={"experience"}))
             state = await run(
                 f"{role} internships in India",

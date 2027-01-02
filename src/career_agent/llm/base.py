@@ -43,6 +43,7 @@ Task = Literal[
     "strategy",
     "extract",
     "assess",
+    "rerank",
 ]
 
 Kind = Literal[
@@ -124,7 +125,12 @@ class Plan(BaseModel, extra="forbid"):
     argument: str
 
 
+class Ordering(BaseModel, extra="forbid"):
+    order: list[int]
+
+
 SCHEMAS = {
+    "rerank": Ordering,
     "strategy": Strategy,
     "extract": Extraction,
     "assess": Assessment,

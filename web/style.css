@@ -642,3 +642,25 @@ pre {
     overflow-wrap: anywhere;
   }
 }
+.ranking {
+  margin: 22px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ranking label {
+  margin: 14px 0;
+}
+.evidenceMap {
+  padding: 16px 18px;
+  margin: 18px 0;
+  background: #f4f8f4;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.evidenceMap p:last-child,
+.evidenceMap blockquote:last-child {
+  margin-bottom: 0;
+}
+.category {
+  text-transform: capitalize;
+}

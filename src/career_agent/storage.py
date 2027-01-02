@@ -8,6 +8,7 @@ import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
+from . import structure
 from .models import Job, SearchResults
 from .registry import FEEDS, SEEDS, Board
 
@@ -85,6 +86,17 @@ def connect():
             PRAGMA user_version=7;
             COMMIT;
             """)
+        if db.execute("PRAGMA user_version").fetchone()[0] < 8:
+            db.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE IF NOT EXISTS job_structure(
+              id TEXT PRIMARY KEY, digest TEXT, version INTEGER, data TEXT, processed TEXT);
+            CREATE TRIGGER IF NOT EXISTS remove_structure AFTER DELETE ON jobs BEGIN
+              DELETE FROM job_structure WHERE id=old.id;
+            END;
+            PRAGMA user_version=8;
+            COMMIT;
+            """)
         with db:
             yield db
     finally:
@@ -131,6 +143,7 @@ def save(db, key, batch, run):
                 "UPDATE jobs SET expires=? WHERE id=? AND source=?", (expires, job.job_id, key)
             )
             continue
+        cache_structure(db, job)
         digest = fingerprint(job)
         old = db.execute(
             "SELECT o.digest,j.data FROM observations o "
@@ -312,3 +325,43 @@ def overview():
             tuple((s["key"], s["enabled"], s["checked"]) for s in sources),
         )
         return count, sources, snapshot
+
+
+def cache_structure(db, job, *, read=False):
+    body = job.description or ""
+    digest = hashlib.sha256(body.encode()).hexdigest()
+    row = db.execute(
+        "SELECT data FROM job_structure WHERE id=? AND version=? AND digest=?",
+        (job.job_id, structure.VERSION, digest),
+    ).fetchone()
+    if row:
+        return structure.JobStructure.model_validate_json(row[0]) if read else None
+    parsed = structure.job_sections(body)
+    db.execute(
+        "INSERT OR REPLACE INTO job_structure VALUES(?,?,?,?,?)",
+        (job.job_id, digest, structure.VERSION, parsed.model_dump_json(), now()),
+    )
+    return parsed
+
+
+def backfill():
+    """Process existing rows in short transactions, without requesting jobs."""
+    count = 0
+    last = ""
+    with connect() as db:
+        while True:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                rows = db.execute(
+                    """SELECT j.id,j.data FROM jobs j LEFT JOIN job_structure s
+                ON s.id=j.id WHERE j.id>? AND (s.id IS NULL OR s.version!=?)
+                ORDER BY j.id LIMIT 50""",
+                    (last, structure.VERSION),
+                ).fetchall()
+                if not rows:
+                    break
+                last = rows[-1][0]
+                for _, data in rows:
+                    cache_structure(db, Job.model_validate_json(data))
+                    count += 1
+    return count

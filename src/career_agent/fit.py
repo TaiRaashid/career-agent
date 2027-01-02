@@ -13,8 +13,9 @@ from .llm.base import LOCAL, Kind, Message, Priority, Relation, Request
 from .models import Job
 from .profile import skills
 from .recommend import Memory, lower
-from .requirements import DEGREE, YEARS, experience, passages
+from .requirements import DEGREE, YEARS, experience
 from .retrieval import Hit, retrieve
+from .structure import JobStructure, job_sections
 
 SENSITIVE = re.compile(
     r"citizenship|visa|sponsor|work auth|authorized to work|right to work|"
@@ -55,6 +56,9 @@ PATTERNS = {
 
 
 class Line(BaseModel):
+    section: str = "other"
+    source_line: int = 0
+    operator: str = "all"
     line: int
     text: str
     kind: Kind
@@ -72,6 +76,7 @@ class Finding(BaseModel):
 
 
 class Report(BaseModel):
+    structure: JobStructure | None = None
     origin: Literal["indexed", "pasted"]
     job_id: str | None
     findings: list[Finding] = []
@@ -137,18 +142,33 @@ def capabilities(text):
     return tags
 
 
-def lines(description):
+def structured_lines(document):
     rows = []
-    for i, (category, text) in enumerate(passages(description), 1):
-        if INJECT.search(text) or text not in description or not re.search(r"\w", text):
+    for i, part in enumerate(document.passages, 1):
+        if part.section in ("company", "benefits"):
             continue
-        if BACKGROUND.search(text) and category not in ("mandatory", "preferred"):
-            continue
-        if re.search(r"\b(?:is useful|would be helpful|a bonus)\b", text, re.I):
-            category = "preferred"
-        priority = "unspecified" if category == "responsibility" else category
-        rows.append(Line(line=i, text=text, kind=classify(text, category), priority=priority))
+        category = "responsibility" if part.section == "responsibilities" else part.priority
+        kind = classify(part.text, category)
+        if part.section == "role" and kind == "skill" and part.priority == "unspecified":
+            kind = "responsibility"
+        if part.section in ("education", "eligibility") and kind == "skill":
+            kind = "education" if part.section == "education" else "ambiguous"
+        rows.append(
+            Line(
+                line=i,
+                text=part.text,
+                priority=part.priority,
+                kind=kind,
+                source_line=part.source_line,
+                section=part.section,
+                operator=part.operator,
+            )
+        )
     return rows
+
+
+def lines(description):
+    return structured_lines(job_sections(description))
 
 
 def library_for(records, profile):
@@ -376,8 +396,9 @@ def assess_line(item, hits, judgment=None, *, local_index=None):
     warnings = []
     focus = "clarify"
     records = (
-        local_index if local_index is not None else ((h, capabilities(h.body)) for h in hits)
+        local_index if local_index is not None else [(h, capabilities(h.body)) for h in hits]
     )
+    analogies = [b for a, b, _ in RELATED if re.search(a, text, re.I)]
     for h, tags in records:
         if h.status != "verified" or INJECT.search(h.body):
             continue
@@ -390,18 +411,41 @@ def assess_line(item, hits, judgment=None, *, local_index=None):
             else:
                 proof.append(h)
                 supported.update(overlap)
-                if ACTION.search(h.body):
+                if h.section != "skills" and ACTION.search(h.body):
                     demonstrated.update(overlap)
         elif (
-            any(re.search(a, text, re.I) and re.search(b, h.body, re.I) for a, b, _ in RELATED)
+            any(re.search(b, h.body, re.I) for b in analogies)
             and not NEG.search(h.body)
             and not UNCERTAIN.search(h.body)
         ):
             related.append(h)
+    order = {
+        "education": ("education", "certifications"),
+        "experience": ("experience", "projects"),
+    }.get(item.section, ("projects", "experience"))
+    proof.sort(
+        key=lambda h: (
+            not ACTION.search(h.body),
+            order.index(h.section) if h.section in order else 2,
+        )
+    )
     missing = wanted - supported
     if alternatives and demonstrated:
         missing = set()
-    if SENSITIVE.search(text) or YEARS.search(text):
+    if item.kind == "education" and not SENSITIVE.search(text):
+        relation = "review"
+        proof = [
+            h
+            for h, _ in records
+            if h.section in ("education", "certifications")
+            and h.status == "verified"
+            and DEGREE.search(h.body)
+            and not INJECT.search(h.body)
+        ][:2]
+    elif YEARS.search(text) and not SENSITIVE.search(text):
+        relation = "review"
+        proof = [h for h in proof if h.section == "experience"][:2]
+    elif SENSITIVE.search(text) or item.operator == "review":
         relation = "review"
         proof = []
     elif item.kind == "ambiguous" and related:
@@ -462,7 +506,9 @@ def assess_line(item, hits, judgment=None, *, local_index=None):
             ):
                 warnings.append("Uncorroborated model classification withheld")
             focus = judgment.focus
-    if relation == "direct" and alternatives:
+    if relation == "review" and item.operator == "review":
+        why = "This combines AND and OR. Confirm which combination the employer accepts."
+    elif relation == "direct" and alternatives:
         why = (
             "The posting accepts alternatives. The example covers "
             + ", ".join(sorted(demonstrated or supported))
@@ -478,6 +524,10 @@ def assess_line(item, hits, judgment=None, *, local_index=None):
         why = "Your example shows " + ", ".join(sorted(demonstrated)) + "."
         if not missing:
             why += " Describe how you used it for the specific task in this posting."
+    elif relation == "review" and item.kind == "education":
+        why = "Compare the degree and graduation status with the original requirement."
+    elif relation == "review" and YEARS.search(text):
+        why = "Check employment dates against the minimum. Project time may not qualify."
     elif relation == "review" and item.kind == "student":
         why = "Confirm your enrollment status and the dates required by the employer."
     elif relation == "direct" and local_index is not None:
@@ -565,10 +615,15 @@ def conflicts(job, rows, profile, prefs):
 
 def resolve(p, profile, prefs, results, *, local_index=None):
     report = Report(
+        structure=job_sections(p.job.description or ""),
         origin=p.origin,
         job_id=p.job.job_id if p.origin == "indexed" else None,
         warnings=p.warnings.copy(),
     )
+    if report.structure.truncated:
+        report.warnings.append(
+            "Long posting shortened. Check the original for omitted criteria."
+        )
     baseline = [x for x in p.items if x.text in (p.job.description or "")]
     if len(baseline) != len(p.items):
         raise ValueError("Invalid job citation")

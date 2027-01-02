@@ -176,12 +176,29 @@ def match_jobs(
     limit: Annotated[int, Field(ge=1, le=50)] = 10,
     use_semantic: bool = False,
     exhaustive: bool = False,
+    structured: bool = False,
     job_ids: Annotated[list[JobId], Field(min_length=1, max_length=100)] | None = None,
 ) -> Results:
     """Rank indexed jobs or a selected search page. Check gaps and geography."""
     try:
         if job_ids and exhaustive:
             raise ValueError("Choose IDs or exhaustive retrieval.")
+        if structured:
+            from .shortlisting import reorder
+
+            result = rank(profile, max(20, limit), False, exhaustive, job_ids)
+            text = "\n".join(
+                [
+                    "Projects",
+                    *profile.projects,
+                    "Experience",
+                    *profile.experience,
+                    "Skills",
+                    *profile.skills,
+                ]
+            )
+            ordered, _, method = reorder(result.matches, profile, text, use_semantic)
+            return Results(matches=ordered[:limit], evaluated=result.evaluated, ranking=method)
         return rank(profile, limit, use_semantic, exhaustive, job_ids)
     except ValueError as exc:
         raise ToolError(str(exc)) from None
